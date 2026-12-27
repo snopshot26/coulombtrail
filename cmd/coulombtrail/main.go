@@ -15,8 +15,9 @@ import (
 
 const usage = `Usage:
   coulombtrail demo [-out demo]
-  coulombtrail compare [-budget-ua N] [-threshold-ua N] [-json path|-] [-html path] before.csv after.csv
+  coulombtrail compare [-budget-ua N] [-threshold-ua N] [-marker D0] [-json path|-] [-html path] before.csv after.csv
 
+Use -marker with the name of an active-high 0/1 column in both captures.
 A budget limits the increase in time-weighted mean current, in µA.
 Exit codes: 0 success, 1 over budget, 2 input/output error, 3 review required.`
 
@@ -144,6 +145,14 @@ func save(path string, write func(io.Writer) error) error {
 func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	budget := flags.Float64("budget-ua", 0, "maximum mean current increase")
 	threshold := flags.Float64("threshold-ua", 0, "absolute event threshold")
+	var opts trail.Options
+	flags.Func("marker", "active-high operation column", func(name string) error {
+		if name == "" {
+			return errors.New("marker column name cannot be blank")
+		}
+		opts.Marker = name
+		return nil
+	})
 	html := flags.String("html", "", "HTML report path")
 	js := flags.String("json", "", "JSON report path or -")
 	if err := flags.Parse(args); err != nil {
@@ -156,7 +165,6 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	if flags.NArg() != 2 {
 		return 2, errors.New(usage)
 	}
-	var opts trail.Options
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "budget-ua":
@@ -197,6 +205,9 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		}
 		fmt.Fprintf(out, "%s  %.6g → %.6g µA  (%+.6g µA, %+.6g µC/h)\n", r.Status, r.Before.MeanUA, r.After.MeanUA, r.DeltaUA, r.ExtraUCPerHour)
 		fmt.Fprintf(out, "Background %+.6g µA\n", r.After.BackgroundUA-r.Before.BackgroundUA)
+		if r.Marker != nil {
+			printMarker(out, r.Marker)
+		}
 		for _, g := range r.Groups {
 			period := "unknown"
 			if g.PeriodMS != nil {
@@ -215,4 +226,23 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		return 3, nil
 	}
 	return 0, nil
+}
+
+func printMarker(out io.Writer, m *trail.MarkerComparison) {
+	value := func(v *float64, unit string) string {
+		if v == nil {
+			return "n/a"
+		}
+		return fmt.Sprintf("%.6g %s", *v, unit)
+	}
+	fmt.Fprintf(out, "Marker %q  mean charge per complete operation  %s → %s", m.Column, value(m.Before.MeanChargeUC, "µC"), value(m.After.MeanChargeUC, "µC"))
+	if m.DeltaMeanChargeUC != nil {
+		fmt.Fprintf(out, "  (%+.6g µC)", *m.DeltaMeanChargeUC)
+	}
+	fmt.Fprintln(out)
+	for i, side := range []trail.MarkerStats{m.Before, m.After} {
+		fmt.Fprintf(out, "  %s  %d complete, %d incomplete, mean duration %s\n", []string{"Before", "After"}[i], side.CompleteCount, side.IncompleteCount, value(side.MeanDurationS, "s"))
+		fmt.Fprintf(out, "    Active  %.6g µC in %.6g s, mean %s\n", side.ActiveChargeUC, side.ActiveDurationS, value(side.ActiveMeanUA, "µA"))
+		fmt.Fprintf(out, "    Rest    %.6g µC in %.6g s, mean %s\n", side.RestChargeUC, side.RestDurationS, value(side.RestMeanUA, "µA"))
+	}
 }

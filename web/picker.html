@@ -21,6 +21,9 @@
 <label>Before<input name="before" type="file" accept=".csv,.tsv,.txt" required></label>
 <label>After<input name="after" type="file" accept=".csv,.tsv,.txt" required></label>
 <label>Allowed increase in mean current (µA, optional)<input name="budget" type="number" step="any" placeholder="No limit"></label>
+<label>Operation marker column (optional)
+<input name="marker" type="text" spellcheck="false" autocapitalize="off" placeholder="D0" aria-describedby="ct-marker-help">
+<small id="ct-marker-help">Use the exact header from both files. 1 marks active time and 0 marks rest. Try D0 with the sample pair.</small></label>
 <output aria-live="polite"></output>
 <div><button type="submit">Analyze</button> <button type="button" id="ct-stop">Cancel</button></div>
 </form>
@@ -70,7 +73,7 @@
         stop();
         note.textContent = "Could not run the analyzer. Reload this page or try the CLI.";
       };
-      job.postMessage({before,after,budget});
+      job.postMessage({before,after,budget,marker:form.elements.marker.value.trim()});
     } catch (error) {
       stop();
       note.textContent = error.message;

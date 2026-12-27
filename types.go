@@ -7,19 +7,22 @@ package coulombtrail
 type Options struct {
 	BudgetUA    *float64
 	ThresholdUA *float64
+	// Marker names an optional active-high 0/1 column shared by both traces.
+	Marker string
 }
 
 // Report is the versioned, self-contained representation shared by JSON and HTML.
 type Report struct {
-	Schema         int      `json:"schema"`
-	Status         string   `json:"status"`
-	BudgetUA       *float64 `json:"budget_ua"`
-	DeltaUA        float64  `json:"delta_ua"`
-	ExtraUCPerHour float64  `json:"extra_uc_per_hour"`
-	Warnings       []string `json:"warnings"`
-	Before         Trace    `json:"before"`
-	After          Trace    `json:"after"`
-	Groups         []Group  `json:"groups"`
+	Schema         int               `json:"schema"`
+	Status         string            `json:"status"`
+	BudgetUA       *float64          `json:"budget_ua"`
+	DeltaUA        float64           `json:"delta_ua"`
+	ExtraUCPerHour float64           `json:"extra_uc_per_hour"`
+	Warnings       []string          `json:"warnings"`
+	Before         Trace             `json:"before"`
+	After          Trace             `json:"after"`
+	Groups         []Group           `json:"groups"`
+	Marker         *MarkerComparison `json:"marker,omitempty"`
 }
 
 // Trace summarizes the original intervals. Overview rows contain elapsed

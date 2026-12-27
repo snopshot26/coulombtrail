@@ -60,6 +60,9 @@ func compare(_ js.Value, args []js.Value) any {
 		budget := args[2].Float()
 		opts.BudgetUA = &budget
 	}
+	if len(args) > 3 && args[3].Type() == js.TypeString {
+		opts.Marker = args[3].String()
+	}
 	report, err := ct.CompareStreams(&captures[0], &captures[1], args[0].Get("name").String(), args[1].Get("name").String(), opts)
 	if err != nil {
 		return map[string]any{"error": err.Error()}

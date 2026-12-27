@@ -16,10 +16,16 @@ func WriteDemo(w io.Writer, after bool) error {
 		if i%10000 >= 1000 && i%10000 < 1020 {
 			ua += 4000
 		}
-		if after && i%5000 >= 3000 && i%5000 < 3010 {
+		// D0 brackets the same operation in both builds, including when
+		// its current stays below the event detection threshold.
+		bit := 0
+		if i%5000 >= 3000 && i%5000 < 3010 {
+			bit = 1
+		}
+		if after && bit == 1 {
 			ua += 1000
 		}
-		if _, err := fmt.Fprintf(b, "%d.%d,%d,0\n", i/10, i%10, ua); err != nil {
+		if _, err := fmt.Fprintf(b, "%d.%d,%d,%d\n", i/10, i%10, ua, bit); err != nil {
 			return err
 		}
 	}

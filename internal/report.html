@@ -69,6 +69,12 @@ thead{background:#0e151a}
 td small{display:block;font:12px/1.5 system-ui}
 tfoot tr:last-child{font-weight:bold}
 #raw{height:200px;cursor:auto}
+#markerColumn{font:600 15px var(--mono);color:var(--mint);overflow-wrap:anywhere}
+#markerDelta{font:500 18px var(--mono);color:var(--mint)}
+#marker table{table-layout:fixed}
+#marker .split{gap:0}
+#marker p{font-size:13px}
+@media(min-width:941px){#marker table+table{border-left:1px solid var(--line)}}
 #notice{padding:14px 20px;border-color:#654d30;color:var(--after);overflow-wrap:anywhere}
 ul{padding-left:20px;margin:6px 0 0}
 details{margin-bottom:16px}
@@ -103,6 +109,18 @@ footer{padding:4px 0 28px}
 <div class="switch" role="group" aria-label="Overview statistic"><button id="range" aria-pressed="true">Min / max</button><button id="mean" aria-pressed="false">Mean</button></div></div>
 <canvas id="overview" tabindex="0" role="slider" aria-label="Capture time cursor" aria-describedby="hint"></canvas>
 <div class="reading"><span id="time"></span><span class="before" id="br"></span><span class="after" id="ar"></span><span class="help" id="hint">Point or use ← → to inspect time bins</span></div>
+</section>
+<section class="panel" id="marker" hidden>
+<div class="pad row"><h2>Marked operations · <span id="markerColumn"></span></h2><strong id="markerDelta"></strong></div>
+<div class="split">
+<table aria-label="Complete operation averages and counts">
+<thead><tr><th>Operations</th><th class="before">Before</th><th class="after">After</th></tr></thead>
+<tbody id="operations"></tbody></table>
+<table aria-label="Charge and duration by marker level">
+<thead><tr><th>Trace</th><th>Charge</th><th>Time</th><th>Mean current</th></tr></thead>
+<tbody id="levels"></tbody></table>
+</div>
+<p class="pad">Averages per operation use only complete low–high–low cycles. Active and rest totals include every measured interval, including clipped cycles and background current. A dash means there was no measurement.</p>
 </section>
 <div class="split">
 <section class="panel">
@@ -145,6 +163,16 @@ function validate(r){
  const samples=(a,n)=>Array.isArray(a)&&a.every(p=>Array.isArray(p)&&p.length===n&&p.every(finite));
  if(r?.schema!==1||!['pass','fail','compared','review'].includes(r.status)||!nums(r,['delta_ua','extra_uc_per_hour'])||
  !(r.budget_ua===null||finite(r.budget_ua))||!Array.isArray(r.groups??[])||!Array.isArray(r.warnings??[]))return false;
+ if(r.marker!=null){
+  const m=r.marker;
+  const validStats=s=>nums(s,['active_charge_uc','active_duration_s','rest_charge_uc','rest_duration_s'])&&
+   ['complete_count','incomplete_count'].every(k=>Number.isSafeInteger(s[k])&&s[k]>=0)&&
+   (s.complete_count?nums(s,['mean_charge_uc','mean_duration_s']):s.mean_charge_uc===null&&s.mean_duration_s===null)&&
+   ['active','rest'].every(k=>s[k+'_duration_s']>0?finite(s[k+'_mean_ua']):s[k+'_duration_s']===0&&s[k+'_mean_ua']===null);
+  if(typeof m.column!=='string'||!m.column.trim()||!sides.every(k=>validStats(m[k])))return false;
+  const comparable=m.before.complete_count>0&&m.after.complete_count>0;
+  if(comparable ? !finite(m.delta_mean_charge_uc) : m.delta_mean_charge_uc!==null)return false;
+ }
  for(const side of sides){
   const t=r[side];
   if(!nums(t,['samples','duration_s','interval_us','mean_ua','background_ua','floor_ua','threshold_ua','peak_ua'])||t.duration_s<=0||!samples(t.overview??[],4))return false;
@@ -154,6 +182,32 @@ function validate(r){
   const w=g[side+'_window'];
   return w==null||nums(w,['start_s','end_s','charge_uc'])&&samples(w.samples??[],2);
  }));
+}
+function showMarker(m){
+ el('marker').hidden=!m;
+ el('operations').replaceChildren();
+ el('levels').replaceChildren();
+ if(!m)return;
+ set('markerColumn',m.column);
+ const delta=m.delta_mean_charge_uc;
+ set('markerDelta',delta==null?'No per-operation comparison':(delta>0?'+':'')+fmt(delta)+' µC / operation');
+ const duration=s=>s>=1?fmt(s)+' s':width(s*1e6);
+ const traces=[m.before,m.after];
+ for(const [label,key,format] of [
+  ['Mean charge','mean_charge_uc',v=>fmt(v)+' µC'],
+  ['Mean duration','mean_duration_s',duration],
+  ['Complete','complete_count',n=>n.toLocaleString('en-US')],
+  ['Incomplete','incomplete_count',n=>n.toLocaleString('en-US')]
+ ]){
+  row('operations',[label,...traces.map(s=>s[key]==null?'—':format(s[key]))]);
+ }
+ traces.forEach((s,i)=>{
+  for(const level of ['active','rest']){
+   const mean=s[level+'_mean_ua'];
+   const tr=row('levels',[names[i]+' · '+level,fmt(s[level+'_charge_uc'])+' µC',duration(s[level+'_duration_s']),mean==null?'—':fmt(mean)+' µA']);
+   tr.cells[0].className=sides[i];
+  }
+ });
 }
 function message(){
  el('error').hidden=false;
@@ -180,6 +234,7 @@ function load(r){
  for(const [title,k,unit] of [['Samples','samples',''],['Duration','duration_s',' s'],['Interval','interval_us',' µs'],['Floor','floor_ua',' µA'],['Threshold','threshold_ua',' µA'],['Peak','peak_ua',' µA']]){
   row('stats',[title,...[b,a].map(t=>fmt(t[k])+unit)]);
  }
+ showMarker(r.marker);
  el('empty').hidden=!!groups.length;
  groups.forEach((g,i)=>{
   const tr=row('events',['',period(g),fmt(g.before_ua),fmt(g.after_ua),signed(g.delta_ua)]);

@@ -85,6 +85,7 @@ func (g *train) estimatePeriod() {
 
 type analysis struct {
 	Trace
+	marker   MarkerStats
 	trains   []*train
 	warnings []string
 	history  [historySize][2]float64
@@ -140,7 +141,7 @@ func (a *analysis) remember(row [2]float64) {
 
 // integrate uses a left hold on [previous timestamp, current timestamp).
 // An endpoint observation closes the previous interval but has no weight itself.
-func (a *analysis) integrate(f io.ReadSeeker, checksum []byte) error {
+func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, marker string) error {
 	bins := min(overviewSize, a.Samples-1)
 	a.Samples = 0
 	a.Overview = make([][4]float64, bins)
@@ -148,9 +149,11 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte) error {
 		a.Overview[i] = [4]float64{float64(i) * a.DurationS / float64(bins), math.Inf(1), math.Inf(-1), 0}
 	}
 	var prev [2]float64
-	var charge, correction, onTime float64
+	var charge compensatedSum
+	var onTime float64
+	var operations markerAccumulator
 	var clipped, jitter bool
-	digest, err := scan(f, func(t, u float64) error {
+	digest, err := scan(f, marker, func(t, u float64, high bool) error {
 		if a.Samples > 0 {
 			start, current := prev[0], prev[1]
 			dt := t - start
@@ -161,11 +164,7 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte) error {
 			if ratio < .8 || ratio > 1.2 {
 				jitter = true
 			}
-			// Kahan summation keeps long captures from drifting across the budget.
-			increment := dt*current - correction
-			next := charge + increment
-			correction = (next - charge) - increment
-			charge = next
+			charge.add(dt * current)
 			// Split intervals crossing bin edges to preserve the integral on zoom-out.
 			for i := int(start / a.DurationS * float64(bins)); i < bins; i++ {
 				b := &a.Overview[i]
@@ -199,6 +198,9 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte) error {
 				return err
 			}
 		}
+		if marker != "" {
+			operations.observe(t, high, prev)
+		}
 		prev = [2]float64{t, u}
 		a.remember(prev)
 		return nil
@@ -216,6 +218,15 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte) error {
 	if err := a.finish(prev[0]); err != nil {
 		return err
 	}
+	if marker != "" {
+		a.marker = operations.finish()
+		if a.marker.IncompleteCount > 0 {
+			a.warn("Marker high at a capture boundary. Incomplete operations are excluded from per-operation means.")
+		}
+		if a.marker.CompleteCount == 0 {
+			a.warn("No complete marker operations. Record a low to high to low transition.")
+		}
+	}
 	if jitter {
 		a.warn("Sample spacing varies by over 20%. Check the capture clock.")
 	}
@@ -228,7 +239,7 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte) error {
 	if a.Samples < 100 {
 		a.warn("Fewer than 100 samples. Capture a longer trace.")
 	}
-	a.MeanUA = charge / a.DurationS
+	a.MeanUA = charge.sum / a.DurationS
 	a.BackgroundUA = a.MeanUA
 	var sparse, narrow, irregular bool
 	for _, g := range a.trains {
@@ -255,12 +266,12 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte) error {
 	return nil
 }
 
-func analyze(f io.ReadSeeker, path string, threshold *float64) (*analysis, error) {
+func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
 	a := new(analysis)
 	a.Name = filepath.Base(path)
 	a.PeakUA = math.Inf(-1)
 	dt, amps := reservoir{limit: 65536}, reservoir{limit: 65536}
-	digest, err := scan(f, func(t, u float64) error {
+	digest, err := scan(f, opts.Marker, func(t, u float64, _ bool) error {
 		if a.Samples > 0 {
 			dt.add(t - a.DurationS)
 		}
@@ -282,13 +293,13 @@ func analyze(f io.ReadSeeker, path string, threshold *float64) (*analysis, error
 		amps.values[i] = math.Abs(x - a.FloorUA)
 	}
 	a.ThresholdUA = a.FloorUA + max(.5, 8*amps.median())
-	if threshold != nil {
+	if threshold := opts.ThresholdUA; threshold != nil {
 		if *threshold <= a.FloorUA {
 			return nil, fmt.Errorf("threshold must exceed estimated floor %.6g µA", a.FloorUA)
 		}
 		a.ThresholdUA = *threshold
 	}
-	if err := a.integrate(f, digest); err != nil {
+	if err := a.integrate(f, digest, opts.Marker); err != nil {
 		return nil, err
 	}
 	return a, nil

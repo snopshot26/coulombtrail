@@ -9,33 +9,34 @@ import (
 	"fmt"
 	"io"
 	"math"
-
 	"strconv"
 	"strings"
 	"unicode"
 )
 
 type columns struct {
-	sep                     byte
-	count, time, current    int
-	timeScale, currentScale float64
+	sep                          byte
+	count, time, current, marker int
+	timeScale, currentScale      float64
 }
 
 func splitRecord(line []byte, sep byte) ([]string, error) {
 	r := csv.NewReader(bytes.NewReader(line))
 	r.Comma = rune(sep)
-	r.TrimLeadingSpace = true
+	// A tab is itself whitespace. Trimming it would shift subsequent columns
+	// left whenever a TSV field is empty, including in the header.
+	r.TrimLeadingSpace = sep != '\t'
 	return r.Read()
 }
 
-func header(line []byte) (columns, error) {
+func header(line []byte, marker string) (columns, error) {
 	line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
 	for _, sep := range []byte{',', ';', '\t'} {
 		fields, err := splitRecord(line, sep)
 		if err != nil || len(fields) < 2 {
 			continue
 		}
-		c := columns{sep: sep, count: len(fields), time: -1, current: -1}
+		c := columns{sep: sep, count: len(fields), time: -1, current: -1, marker: -1}
 		for i, field := range fields {
 			s := strings.Map(func(r rune) rune {
 				switch {
@@ -79,6 +80,23 @@ func header(line []byte) (columns, error) {
 			}
 		}
 		if c.time >= 0 && c.current >= 0 {
+			if marker != "" {
+				for i, name := range fields {
+					if strings.TrimSpace(name) != marker {
+						continue
+					}
+					if i == c.time || i == c.current {
+						return c, fmt.Errorf("marker %q must be separate from time and current", marker)
+					}
+					if c.marker >= 0 {
+						return c, fmt.Errorf("ambiguous marker column %q", marker)
+					}
+					c.marker = i
+				}
+				if c.marker < 0 {
+					return c, fmt.Errorf("missing marker column %q", marker)
+				}
+			}
 			return c, nil
 		}
 	}
@@ -98,23 +116,26 @@ func (c columns) number(s string, scale float64) (float64, error) {
 	return n, nil
 }
 
-func (c columns) parse(line []byte) (float64, float64, error) {
-	var a, b string
+func (c columns) parse(line []byte) (float64, float64, bool, error) {
+	var a, b, bit string
 	if bytes.IndexByte(line, '"') != -1 {
 		fields, err := splitRecord(line, c.sep)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, false, err
 		}
 		if len(fields) != c.count {
-			return 0, 0, csv.ErrFieldCount
+			return 0, 0, false, csv.ErrFieldCount
 		}
 		a, b = fields[c.time], fields[c.current]
+		if c.marker >= 0 {
+			bit = fields[c.marker]
+		}
 	} else {
 		// Avoid allocating an array of all digital channels for every sample.
 		for i := 0; i < c.count; i++ {
 			field, rest, more := bytes.Cut(line, []byte{c.sep})
 			if more != (i+1 < c.count) {
-				return 0, 0, csv.ErrFieldCount
+				return 0, 0, false, csv.ErrFieldCount
 			}
 			if i == c.time {
 				a = string(field)
@@ -122,26 +143,35 @@ func (c columns) parse(line []byte) (float64, float64, error) {
 			if i == c.current {
 				b = string(field)
 			}
+			if i == c.marker {
+				bit = string(field)
+			}
 			line = rest
 		}
 	}
 	t, err := c.number(a, 1)
 	if err != nil {
-		return 0, 0, fmt.Errorf("time: %w", err)
+		return 0, 0, false, fmt.Errorf("time: %w", err)
 	}
 	u, err := c.number(b, c.currentScale)
 	if err != nil {
-		return 0, 0, fmt.Errorf("current: %w", err)
+		return 0, 0, false, fmt.Errorf("current: %w", err)
 	}
 	if math.Abs(u) > 1e12 {
-		return 0, 0, errors.New("current exceeds supported magnitude (1 MA)")
+		return 0, 0, false, errors.New("current exceeds supported magnitude (1 MA)")
 	}
-	return t, u, nil
+	if c.marker >= 0 {
+		bit = strings.TrimSpace(bit)
+		if bit != "0" && bit != "1" {
+			return 0, 0, false, fmt.Errorf("marker column %d: expected 0 or 1, got %.48q", c.marker+1, bit)
+		}
+	}
+	return t, u, bit == "1", nil
 }
 
 // scan presents elapsed seconds and microamps. Subtract the first timestamp
 // before scaling to retain precision on captures with large time offsets.
-func scan(f io.ReadSeeker, visit func(float64, float64) error) ([]byte, error) {
+func scan(f io.ReadSeeker, marker string, visit func(float64, float64, bool) error) ([]byte, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
@@ -158,13 +188,13 @@ func scan(f io.ReadSeeker, visit func(float64, float64) error) ([]byte, error) {
 		}
 		if c.count == 0 {
 			var err error
-			c, err = header(line)
+			c, err = header(line, marker)
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %w", row, err)
 			}
 			continue
 		}
-		t, u, err := c.parse(line)
+		t, u, high, err := c.parse(line)
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", row, err)
 		}
@@ -178,7 +208,7 @@ func scan(f io.ReadSeeker, visit func(float64, float64) error) ([]byte, error) {
 		if t > 1e9 {
 			return nil, fmt.Errorf("line %d: duration exceeds 1e9 seconds", row)
 		}
-		if err := visit(t, u); err != nil {
+		if err := visit(t, u, high); err != nil {
 			return nil, fmt.Errorf("line %d: %w", row, err)
 		}
 		n++

@@ -1,5 +1,5 @@
 // A new worker per comparison makes cancelling independent of the Go scheduler.
-self.onmessage = async ({ data: { before, after, budget } }) => {
+self.onmessage = async ({ data: { before, after, budget, marker } }) => {
   try {
     importScripts("./wasm_exec.js");
     const go = new Go();
@@ -34,7 +34,7 @@ self.onmessage = async ({ data: { before, after, budget } }) => {
         }
       };
     }
-    const result = self.compareCaptures(source(before), source(after), budget);
+    const result = self.compareCaptures(source(before), source(after), budget, marker);
     postMessage(readError ? {error: readError} : result);
   } catch (error) {
     postMessage({ error: error.message });

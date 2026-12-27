@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 )
 
 // Compare reads each seekable CSV twice and produces a bounded-size report.
@@ -38,16 +39,30 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 			return nil, fmt.Errorf("options must be finite")
 		}
 	}
-	a, err := analyze(left, before, options.ThresholdUA)
+	if options.Marker != "" {
+		options.Marker = strings.TrimSpace(options.Marker)
+		if options.Marker == "" {
+			return nil, fmt.Errorf("marker column name cannot be blank")
+		}
+	}
+	a, err := analyze(left, before, options)
 	if err != nil {
 		return nil, fmt.Errorf("before: %w", err)
 	}
-	b, err := analyze(right, after, options.ThresholdUA)
+	b, err := analyze(right, after, options)
 	if err != nil {
 		return nil, fmt.Errorf("after: %w", err)
 	}
 	r := &Report{Schema: 1, Status: "compared", Before: a.Trace, After: b.Trace, DeltaUA: b.MeanUA - a.MeanUA, Warnings: []string{}, Groups: []Group{}}
 	r.ExtraUCPerHour = r.DeltaUA * 3600
+	if options.Marker != "" {
+		m := &MarkerComparison{Column: options.Marker, Before: a.marker, After: b.marker}
+		if m.Before.MeanChargeUC != nil && m.After.MeanChargeUC != nil {
+			delta := *m.After.MeanChargeUC - *m.Before.MeanChargeUC
+			m.DeltaMeanChargeUC = &delta
+		}
+		r.Marker = m
+	}
 	for _, msg := range a.warnings {
 		r.Warnings = append(r.Warnings, "Before: "+msg)
 	}

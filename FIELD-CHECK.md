@@ -21,3 +21,20 @@ python3 tools/check_ppk2.py ./coulombtrail 40.csv 120.csv
 The checker verifies file hashes, checks every timestamp against the 100 kHz clock and independently computes the arithmetic mean of the samples with a following interval. It compares both values and the delta to the Go report within 0.00000001 µA. That tolerance tests arithmetic agreement. Instrument accuracy is a separate question.
 
 To see event groups, [open the analyzer](https://snopshot26.github.io/coulombtrail/) and compare the same CSVs in that order. The CLI also supports `-html comparison.html` for local review. Expect exit code 3. The calculation check does not verify the inferred identity of any pulse.
+
+## Verify marked windows independently
+
+The original files contain no digital channels. For an arithmetic check, [check_markers.py](tools/check_markers.py) adds an artificial D0 signal to temporary copies. Every second, starting at 100 ms, it marks 25 ms of measured current. The pulses have no known relationship to the firmware. Allow about 141 MB of temporary disk space.
+
+```sh
+python3 tools/check_markers.py ./coulombtrail 40.csv 120.csv
+```
+
+The reference sums integer nanoamps separately inside and outside those windows. Each sample with a successor represents 10 µs. It checks the counts, durations, charge totals, per-window means and difference against the CLI. In a local run, the WebAssembly worker and native engine returned identical JSON for the marked files.
+
+| File | Complete windows | Charge inside | Mean per window |
+| --- | ---: | ---: | ---: |
+| 40.csv | 42 | 135.45307641 µC | 3.22507325 µC |
+| 120.csv | 38 | 181.92606812 µC | 4.78752811 µC |
+
+The verdict remains **review**. A test with a physical GPIO trace is still needed to check alignment between the firmware and the current samples.

@@ -3,3 +3,5 @@
 /coulombtrail
 *.test
 *.local.*
+
+__pycache__/

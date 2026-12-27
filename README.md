@@ -1,6 +1,6 @@
 # CoulombTrail
 
-**Which firmware change is costing you battery life?** Compare two current recordings from the same board. Separate changes in background current from recurring pulses, inspect the original samples, and set a limit for the next build.
+**Did a firmware operation start drawing more current, or is it running more often?** Compare two recordings from the same board. Count operations using a digital channel, measure charge per call and separate recurring pulses from changes in background current.
 
 [**Compare two CSVs in your browser**](https://snopshot26.github.io/coulombtrail/) · [Sample recordings](https://snopshot26.github.io/coulombtrail/sample.zip) · [CLI and CSV guide](USAGE.md)
 
@@ -19,6 +19,19 @@ The [synthetic example](demo.go) simulates a sensor that wakes every second. Its
 
 Select **P01** under **Event families** in the [analyzer](https://snopshot26.github.io/coulombtrail/). Each new pulse adds 1 µC. Twenty pulses in ten seconds account for the entire increase. A 500 ms period gives you a place to start looking in the firmware.
 
+## Measure a firmware operation, even below the pulse threshold
+
+Select **Compare CSVs** and use the files from the [sample ZIP](https://snopshot26.github.io/coulombtrail/sample.zip). Enter `D0` under **Operation marker column**. You can also inspect **Marked operations** in the preloaded example.
+
+| D0 high | Before | After |
+| --- | ---: | ---: |
+| Complete operations | 20 | 20 |
+| Mean duration | 1 ms | 1 ms |
+| Charge per operation | 0.003 µC | 1.003 µC |
+| Charge outside those windows | 109.94 µC | 109.94 µC |
+
+Here the count and duration stayed flat. All 20 µC of additional charge fell inside the marked windows. The measured charge includes any concurrent work. [Use your own GPIO channel](USAGE.md#measure-charge-per-operation) to bracket a sensor read, packet send or flash write. An operation cut off at either boundary triggers review.
+
 ## Check it against hardware measurements
 
 [Reproduce an independent check](FIELD-CHECK.md) on two public nRF5340DK captures totaling 7,959,072 samples. The mean currents agree with a separate Python calculation. The result is **review** because the recordings are different lengths and several pulse groups are uncertain.
@@ -29,12 +42,12 @@ Choose **Compare CSVs**. Use a time column and a current column with units, such
 
 ## Fail a build when the average rises
 
-Use Go 1.22 or newer in this checkout. The first comparison creates a standalone HTML report and JSON. The final command deliberately returns **1** because the example exceeds a 1 µA budget.
+With Go 1.22 or newer, run `go install github.com/snopshot26/coulombtrail/cmd/coulombtrail@main` or build from this checkout as shown below. The first comparison creates a standalone HTML report and JSON. The final command deliberately returns **1** because the example exceeds a 1 µA budget.
 
 ```sh
 go build -o coulombtrail ./cmd/coulombtrail
 ./coulombtrail demo -out demo
-./coulombtrail compare -html comparison.html -json comparison.json demo/before.csv demo/after.csv
+./coulombtrail compare -marker D0 -html comparison.html -json comparison.json demo/before.csv demo/after.csv
 ./coulombtrail compare -budget-ua 1 demo/before.csv demo/after.csv
 ```
 
