@@ -15,7 +15,7 @@
 #ct-dialog output{white-space:normal;overflow-wrap:anywhere;color:#ffd5a7}
 </style>
 <h2 id="ct-title">Compare two recordings</h2>
-<p>The analyzer runs locally in this tab. Use two CSVs up to 24 MiB each from the same test, with columns like <code>Timestamp (ms),Current (µA)</code>. For longer captures use the CLI.</p>
+<p>The analyzer runs locally in this tab. Use two CSVs from the same test, with columns like <code>Timestamp (ms),Current (µA)</code>. The files are read in chunks. Cancel at any time.</p>
 <p><a href="sample.zip" download>Download a sample pair</a> · <a href="https://github.com/snopshot26/coulombtrail/blob/main/USAGE.md">Accepted formats</a></p>
 <form id="ct-form">
 <label>Before<input name="before" type="file" accept=".csv,.tsv,.txt" required></label>
@@ -48,16 +48,16 @@
     const before = form.elements.before.files[0];
     const after = form.elements.after.files[0];
     const budget = form.elements.budget.value === "" ? null : form.elements.budget.valueAsNumber;
-    if ([before, after].some(file => file.size > 24 * 1024 * 1024)) {
-      note.textContent = "File exceeds 24 MiB. Compare these files with the CLI.";
-      return;
-    }
     note.textContent = "Comparing both captures on this device…";
     submit.disabled = true;
     try {
       const job = worker = new Worker("./worker.js");
       job.onmessage = ({data}) => {
         if (job !== worker) return;
+        if (Number.isInteger(data.progress)) {
+          note.textContent = "Reading both captures locally · " + data.progress + "%";
+          return;
+        }
         stop();
         if(data.error) { note.textContent = data.error; return; }
         try {

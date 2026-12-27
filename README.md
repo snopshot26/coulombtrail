@@ -19,9 +19,13 @@ The [synthetic example](demo.go) simulates a sensor that wakes every second. Its
 
 Select **P01** under **Event families** in the [analyzer](https://snopshot26.github.io/coulombtrail/). Each new pulse adds 1 µC. Twenty pulses in ten seconds account for the entire increase. A 500 ms period gives you a place to start looking in the firmware.
 
+## Check it against hardware measurements
+
+[Reproduce an independent check](FIELD-CHECK.md) on two public nRF5340DK captures totaling 7,959,072 samples. The mean currents agree with a separate Python calculation. The result is **review** because the recordings are different lengths and several pulse groups are uncertain.
+
 ## Bring two recordings
 
-Choose **Compare CSVs**. Use a time column and a current column with units, such as `Timestamp(ms),Current(µA)`. Keep the supply, sample rate and workload consistent. The browser runs the same Go implementation as the CLI, compiled to WebAssembly. Files stay in the tab. The browser limit is 24 MiB per file. Use the CLI for longer captures or a custom detection threshold.
+Choose **Compare CSVs**. Use a time column and a current column with units, such as `Timestamp(ms),Current(µA)`. Keep the supply, sample rate and workload consistent. The browser runs the same Go implementation as the CLI, compiled to WebAssembly. Files stay in the tab. A worker reads each file twice in 512 KiB chunks, so a long recording can stay on disk. Use the CLI for a custom detection threshold or automation.
 
 ## Fail a build when the average rises
 

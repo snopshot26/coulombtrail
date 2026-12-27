@@ -22,15 +22,17 @@ func Compare(before, after string, options Options) (*Report, error) {
 		return nil, err
 	}
 	defer right.Close()
-	return compare(left, right, before, after, options)
+	return CompareStreams(left, right, before, after, options)
 }
 
 // CompareBytes runs the same analyzer on CSV data held in memory.
 func CompareBytes(before, after []byte, opts Options) (*Report, error) {
-	return compare(bytes.NewReader(before), bytes.NewReader(after), "before.csv", "after.csv", opts)
+	return CompareStreams(bytes.NewReader(before), bytes.NewReader(after), "before.csv", "after.csv", opts)
 }
 
-func compare(left, right io.ReadSeeker, before, after string, options Options) (*Report, error) {
+// CompareStreams reads each input twice from the beginning. Supply display names
+// separately so reports can identify files without needing filesystem access.
+func CompareStreams(left, right io.ReadSeeker, before, after string, options Options) (*Report, error) {
 	for _, v := range []*float64{options.BudgetUA, options.ThresholdUA} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 			return nil, fmt.Errorf("options must be finite")
