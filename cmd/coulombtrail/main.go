@@ -17,14 +17,15 @@ import (
 
 const usage = `Usage:
   coulombtrail demo [-out demo]
-  coulombtrail compare [-budget-ua N] [-threshold-ua N] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
-  coulombtrail batch [-budget-ua N] [-threshold-ua N] [-marker D0 [-budget-uc N]] [-bootstrap N] [-json path|-] pairs.csv
+  coulombtrail compare [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
+  coulombtrail batch [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-marker D0 [-budget-uc N]] [-bootstrap N] [-json path|-] pairs.csv
 
 Batch expects a before,after header and at least two distinct pairs.
 Paths are relative to the manifest. Every pair must meet the limits.
 With 10+ independent pairs, -bootstrap adds descriptive 95% intervals
 for mean changes (1000–100000 resamples, at most 10000000 pair draws).
 
+Use -group-by-amplitude to distinguish similar widths by mean excess current.
 Use -marker with the name of an active-high 0/1 column in both captures.
 -budget-ua limits the increase in whole-trace mean current (µA).
 -budget-uc limits the increase in mean charge per complete operation (µC).
@@ -170,6 +171,7 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	operationBudget := flags.Float64("budget-uc", 0, "maximum mean charge increase per operation")
 	threshold := flags.Float64("threshold-ua", 0, "absolute event threshold")
 	var opts trail.Options
+	flags.BoolVar(&opts.GroupByAmplitude, "group-by-amplitude", false, "also group pulses by mean excess current")
 	flags.Func("marker", "active-high operation column", func(name string) error {
 		if name == "" {
 			return errors.New("marker column name cannot be blank")
@@ -255,12 +257,18 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 			}
 			printMarker(out, r.Marker)
 		}
+		if r.GroupByAmplitude {
+			fmt.Fprintln(out, "Pulse grouping uses width and mean excess amplitude. Matches do not identify sources.")
+		}
 		for _, g := range r.Groups {
 			period := "unknown"
 			if g.PeriodMS != nil {
 				period = fmt.Sprintf("%.6g ms", *g.PeriodMS)
 			}
 			fmt.Fprintf(out, "%s  %.6g µs, period %s, %d → %d pulses, %+.6g µA\n", g.ID, g.DurationUS, period, g.BeforeCount, g.AfterCount, g.DeltaUA)
+			if r.GroupByAmplitude {
+				fmt.Fprintf(out, "  Mean excess amplitude  %s → %s\n", formatValue(g.BeforeAmplitudeUA, "µA"), formatValue(g.AfterAmplitudeUA, "µA"))
+			}
 		}
 		for _, s := range r.Warnings {
 			fmt.Fprintln(out, "Review:", s)
@@ -302,14 +310,15 @@ func printLimit(out io.Writer, name, unit string, delta *float64, limit float64)
 	fmt.Fprintf(out, "%s change %s %s, limit %s %s (%s)\n", name, change, unit, bound, unit, result)
 }
 
-func printMarker(out io.Writer, m *trail.MarkerComparison) {
-	value := func(v *float64, unit string) string {
-		if v == nil {
-			return "n/a"
-		}
-		return fmt.Sprintf("%.6g %s", *v, unit)
+func formatValue(v *float64, unit string) string {
+	if v == nil {
+		return "n/a"
 	}
-	fmt.Fprintf(out, "Marker %q  mean charge per complete operation  %s → %s", m.Column, value(m.Before.MeanChargeUC, "µC"), value(m.After.MeanChargeUC, "µC"))
+	return fmt.Sprintf("%.6g %s", *v, unit)
+}
+
+func printMarker(out io.Writer, m *trail.MarkerComparison) {
+	fmt.Fprintf(out, "Marker %q  mean charge per complete operation  %s → %s", m.Column, formatValue(m.Before.MeanChargeUC, "µC"), formatValue(m.After.MeanChargeUC, "µC"))
 	if m.DeltaMeanChargeUC != nil {
 		fmt.Fprintf(out, "  (%+.6g µC)", displayDelta(*m.DeltaMeanChargeUC))
 	}
@@ -318,11 +327,11 @@ func printMarker(out io.Writer, m *trail.MarkerComparison) {
 		printLimit(out, "  Mean charge", "µC per operation", m.DeltaMeanChargeUC, *m.BudgetUC)
 	}
 	for i, side := range []trail.MarkerStats{m.Before, m.After} {
-		fmt.Fprintf(out, "  %s  %d complete, %d incomplete, mean duration %s\n", []string{"Before", "After"}[i], side.CompleteCount, side.IncompleteCount, value(side.MeanDurationS, "s"))
+		fmt.Fprintf(out, "  %s  %d complete, %d incomplete, mean duration %s\n", []string{"Before", "After"}[i], side.CompleteCount, side.IncompleteCount, formatValue(side.MeanDurationS, "s"))
 		if op := side.MaxOperation; op != nil {
 			fmt.Fprintf(out, "    Highest charge  %.6g µC from %g to %g s\n", op.ChargeUC, op.StartS, op.EndS)
 		}
-		fmt.Fprintf(out, "    Active  %.6g µC in %.6g s, mean %s\n", side.ActiveChargeUC, side.ActiveDurationS, value(side.ActiveMeanUA, "µA"))
-		fmt.Fprintf(out, "    Rest    %.6g µC in %.6g s, mean %s\n", side.RestChargeUC, side.RestDurationS, value(side.RestMeanUA, "µA"))
+		fmt.Fprintf(out, "    Active  %.6g µC in %.6g s, mean %s\n", side.ActiveChargeUC, side.ActiveDurationS, formatValue(side.ActiveMeanUA, "µA"))
+		fmt.Fprintf(out, "    Rest    %.6g µC in %.6g s, mean %s\n", side.RestChargeUC, side.RestDurationS, formatValue(side.RestMeanUA, "µA"))
 	}
 }

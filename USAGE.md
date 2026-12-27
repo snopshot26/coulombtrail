@@ -32,6 +32,19 @@ Put flags before paths. The optional absolute threshold in µA must exceed both 
 
 Use `-json -` for JSON alone on stdout. Requested reports are written even on exit 1 or 3.
 
+### Separate pulses with similar widths
+
+Use `-group-by-amplitude` when pulses last about as long but draw visibly different currents above the floor.
+
+```sh
+./coulombtrail compare -group-by-amplitude -json levels.json old.csv new.csv
+./coulombtrail batch -group-by-amplitude runs/pairs.csv
+```
+
+For example, alternating 1 ms pulses averaging 10 and 30 µA above the floor form one group by default and two with this flag. Each group then repeats half as often. Pulse amplitude is **excess charge divided by pulse duration**. A group's amplitude averages these values with equal weight per event. Its contribution to whole-recording mean current still uses total excess charge divided by recording duration.
+
+Splitting a group can reveal sparse or irregular timing and trigger review. It can also resolve irregular spacing caused by mixing two regular trains. Measured whole-recording means, marker totals and budget thresholds are unchanged. Use a consistent grouping mode across runs.
+
 ## Compare Joulescope files
 
 Use two **completed JLS v2 files**. This optional Python 3.11+ adapter invokes the native CLI. Run from the repository root with a built CLI or unpack [joulescope-tools.zip](https://github.com/snopshot26/coulombtrail/releases/latest/download/joulescope-tools.zip) beside the CLI. The archive contains two synthetic JLS examples built with the official writer.
@@ -68,7 +81,7 @@ before,after
 
 Use the exact two-column header shown and at least two pairs. Relative capture paths start at the manifest directory. Quote paths containing commas. Each capture must be a distinct regular file. Duplicate paths, symlinks or hard links to another input, and output paths that alias an input are rejected. Copies of the same data cannot be detected by file identity. Use genuine repeats.
 
-The same `compare` flags for budgets, marker and threshold apply to every pair. Each pair must pass every supplied limit. Even if the median improves, one violation gives exit 1. A warning in any pair takes precedence and gives exit 3. A missing or invalid input anywhere gives exit 2 without printing a partial verdict or replacing an existing report.
+The same `compare` flags for budgets, marker, threshold and pulse grouping apply to every pair. Each pair must pass every supplied limit. Even if the median improves, one violation gives exit 1. A warning in any pair takes precedence and gives exit 3. A missing or invalid input anywhere gives exit 2 without printing a partial verdict or replacing an existing report.
 
 The summary gives the minimum, median and maximum of the **signed after-minus-before differences**. Each pair has equal weight regardless of duration or operation count. For an even count the median averages the middle two values. If either side of any pair lacks a complete operation, its charge delta and the whole batch's charge summary are unavailable. Other pairs retain their measurements. The range describes only the observed repeats.
 
@@ -139,21 +152,24 @@ A first pass estimates the median interval, median current floor and median abso
 
 Pulses span consecutive intervals strictly above threshold. Automatic detection uses each floor plus the greater of 0.5 µA and eight MADs. Event charge integrates current above the floor. Group contribution is total excess charge divided by full trace duration. Background is the residual, including the floor under pulses and all activity below threshold. The background change plus group changes equals the measured delta within rounding.
 
-Events join the first group with mean width within 15% of the larger width. For three or more events a period is reported if at least 80% of sampled start-to-start intervals agree with the median within 10%. At most 1,024 intervals per group are sampled. Groups across traces are matched greedily by closest compatible width and period using the same tolerances. Unknown periods only match other unknown periods. A changed rhythm can appear as removed and added groups.
+By default each event joins the first group whose running mean width is within 15% of the event width. With `-group-by-amplitude`, width and mean excess amplitude must each agree within 15%. The group with the smallest sum of relative errors wins, with first appearance breaking ties. All relative errors use the larger of the two measurements as the denominator. Groups form in capture order, so drift or a different event order can change the result. For three or more events a period is reported if at least 80% of sampled start-to-start intervals agree with the median within 10%. At most 1,024 intervals per group are sampled.
 
-This assumes mostly quiet time. High duty can bias the floor and hide pulses. Overlapping events merge. Equal-width tasks may mix. Small pulses can remain in background. A group describes timing and cannot identify a task or distinguish regulator activity from a range change. Check GPIO markers or another instrument. Each gate tests one pair. Neither command estimates battery life.
+Across recordings, groups must meet the same width and optional amplitude tolerances. Known periods must agree within 10%. Unknown periods only match other unknown periods. The analyzer first maximizes the number of one-to-one matches, then minimizes the sum of relative errors in width, known period and optional amplitude across those matches. It resolves ties deterministically using capture order. Equally plausible alternatives can exist. A change in rhythm or, with the flag, level can appear as a removal and an addition.
+
+This assumes mostly quiet time. High duty can bias the floor and hide pulses. Overlapping events merge. Similar widths and amplitudes can still mix. One task with multiple levels can split into several groups. Small pulses can remain in background. A group describes timing and cannot identify a task or distinguish regulator activity from a range change. Check GPIO markers or another instrument. Each gate tests one pair. Neither command estimates battery life.
 
 ## Report schema and Go API
 
 The single-pair report uses schema 1 with units in field names. Times are relative to each capture's first observation.
 
 - Root fields are `schema`, `status`, nullable `budget_ua`, `delta_ua`, `extra_uc_per_hour`, `warnings`, `before`, `after` and `groups`.
+- With `Options{GroupByAmplitude: true}` or `-group-by-amplitude`, both single-pair and batch JSON include `group_by_amplitude: true` at the root. Single-pair groups also include `before_amplitude_ua` and `after_amplitude_ua` for the sides present. All these fields are omitted in default mode.
 - With `Options{Marker: "D0"}` or `-marker D0`, the additional root field `marker` contains `column`, nullable `budget_uc`, `before`, `after` and `delta_mean_charge_uc` (after minus before). It is omitted by default.
 - Each marker side has `complete_count`, `incomplete_count`, `mean_charge_uc`, `mean_duration_s`, `active_charge_uc`, `active_duration_s`, `active_mean_ua`, `rest_charge_uc`, `rest_duration_s` and `rest_mean_ua`. A level with zero duration has null mean current. With no complete operation, both per-operation means and their charge comparison are null.
 - Each marker side also has `max_operation` with `start_s`, exclusive `end_s` and gross `charge_uc`. This field is null when there are no complete operations. Older schema 1 reports may omit `max_operation` and `budget_uc`.
 - Each trace has `name`, `samples`, `duration_s`, `interval_us`, `mean_ua`, `background_ua`, `floor_ua`, `threshold_ua`, `peak_ua` and `overview`. Up to 1,000 equal time bins store [start seconds, minimum µA, maximum µA, weighted mean µA].
 - Groups are sorted by absolute change. Each has a local `id`, `duration_us`, nullable `period_ms`, `before_count`, `after_count`, `before_ua`, `after_ua`, `delta_ua`, `before_window` and `after_window`. Matched groups use after timing. Missing sides have null windows and zero contribution.
-- First event windows give `start_s`, exclusive `end_s`, excess `charge_uc`, `truncated` and raw `samples` as [seconds, µA]. A rolling buffer keeps 2,112 observations with up to 64 additional context samples. Long pulses may show only their tail. The integral always uses the full event. More than 96 width groups per file stops analysis.
+- First event windows give `start_s`, exclusive `end_s`, excess `charge_uc`, `truncated` and raw `samples` as [seconds, µA]. A rolling buffer keeps 2,112 observations with up to 64 additional context samples. Long pulses may show only their tail. The integral always uses the full event. More than 96 pulse groups per file stops analysis in either mode.
 
 Import `github.com/snopshot26/coulombtrail`. Call `Compare(beforePath, afterPath, Options{})` for seekable files or `CompareBytes(beforeCSV, afterCSV, Options{})` for in-memory slices. Both return `(*Report, error)`. Set `Options.BudgetUA`, `Options.BudgetUC` and `Options.ThresholdUA` using pointers to finite float64 values. A nil pointer leaves a limit unset. Set `Options.Marker` when using `Options.BudgetUC`. Read the maximum from `report.Marker.Before.MaxOperation` or `report.Marker.After.MaxOperation` after checking for nil. Check status even when the error is nil. Use `WriteHTML(writer, report)` or the standard JSON encoder. Run `go test ./...` and `go vet ./...` to verify changes.
 

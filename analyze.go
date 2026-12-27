@@ -46,6 +46,7 @@ func (r *reservoir) median() float64 {
 type train struct {
 	count               int
 	width, charge, last float64
+	amplitude           float64
 	periods             reservoir
 	period              *float64
 	window              *Window
@@ -62,7 +63,9 @@ func (g *train) add(w Window) {
 	}
 	g.last = w.StartS
 	g.count++
-	g.width += (w.EndS - w.StartS - g.width) / float64(g.count)
+	width := w.EndS - w.StartS
+	g.width += (width - g.width) / float64(g.count)
+	g.amplitude += (w.ChargeUC/width - g.amplitude) / float64(g.count)
 	g.charge += w.ChargeUC
 }
 
@@ -85,13 +88,14 @@ func (g *train) estimatePeriod() {
 
 type analysis struct {
 	Trace
-	marker   MarkerStats
-	trains   []*train
-	warnings []string
-	history  [historySize][2]float64
-	active   Window
-	first    int
-	pending  []*Window
+	marker           MarkerStats
+	trains           []*train
+	groupByAmplitude bool
+	warnings         []string
+	history          [historySize][2]float64
+	active           Window
+	first            int
+	pending          []*Window
 }
 
 func (a *analysis) warn(msg string) { a.warnings = append(a.warnings, msg) }
@@ -103,14 +107,25 @@ func (a *analysis) finish(t float64) error {
 	w := a.active
 	a.active = Window{}
 	w.EndS = t
+	width := t - w.StartS
+	amplitude := w.ChargeUC / width
+	var match *train
+	best := math.Inf(1)
 	for _, g := range a.trains {
-		if closeTo(t-w.StartS, g.width, .15) {
-			g.add(w)
-			return nil
+		d := g.distance(width, amplitude, a.groupByAmplitude)
+		if d < best {
+			match, best = g, d
+			if !a.groupByAmplitude {
+				break // Preserve first compatible width in the default mode.
+			}
 		}
 	}
+	if match != nil {
+		match.add(w)
+		return nil
+	}
 	if len(a.trains) >= maxGroups {
-		return errors.New("too many pulse widths; check the threshold and input quality")
+		return fmt.Errorf("too many pulse groups (limit %d); check the threshold and input quality", maxGroups)
 	}
 	start := max(0, a.first-contextRows, a.Samples-historySize)
 	w.Truncated = start > a.first
@@ -268,6 +283,7 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, marker string) er
 
 func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
 	a := new(analysis)
+	a.groupByAmplitude = opts.GroupByAmplitude
 	a.Name = filepath.Base(path)
 	a.PeakUA = math.Inf(-1)
 	dt, amps := reservoir{limit: 65536}, reservoir{limit: 65536}

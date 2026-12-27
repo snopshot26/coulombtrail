@@ -67,6 +67,9 @@ func compare(_ js.Value, args []js.Value) any {
 		budget := args[4].Float()
 		opts.BudgetUC = &budget
 	}
+	if len(args) > 5 && args[5].Type() == js.TypeBoolean {
+		opts.GroupByAmplitude = args[5].Bool()
+	}
 	report, err := ct.CompareStreams(&captures[0], &captures[1], args[0].Get("name").String(), args[1].Get("name").String(), opts)
 	if err != nil {
 		return map[string]any{"error": err.Error()}

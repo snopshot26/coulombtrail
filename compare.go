@@ -60,6 +60,7 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 		return nil, fmt.Errorf("after: %w", err)
 	}
 	r := &Report{Schema: 1, Status: "compared", Before: a.Trace, After: b.Trace, DeltaUA: b.MeanUA - a.MeanUA, Warnings: []string{}, Groups: []Group{}}
+	r.GroupByAmplitude = options.GroupByAmplitude
 	r.ExtraUCPerHour = r.DeltaUA * 3600
 	applyBudget := func(limit, delta *float64) *float64 {
 		if limit == nil {
@@ -99,31 +100,22 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 		r.Warnings = append(r.Warnings, "Sample intervals differ by over 10%. Match the capture rates.")
 	}
 	for _, g := range a.trains {
-		r.Groups = append(r.Groups, Group{DurationUS: g.width * 1e6, PeriodMS: g.period, BeforeCount: g.count, BeforeUA: g.charge / a.DurationS, BeforeWindow: g.window})
-	}
-	for _, g := range b.trains {
-		match, best := -1, math.Inf(1)
-		for i, h := range r.Groups {
-			width := g.width * 1e6
-			if h.AfterCount > 0 || !closeTo(width, h.DurationUS, .15) || (h.PeriodMS == nil) != (g.period == nil) {
-				continue
-			}
-			distance := math.Abs(width-h.DurationUS) / width
-			if g.period != nil {
-				if !closeTo(*h.PeriodMS, *g.period, .1) {
-					continue
-				}
-				distance += math.Abs(*h.PeriodMS-*g.period) / *g.period
-			}
-			if distance < best {
-				match, best = i, distance
-			}
+		h := Group{DurationUS: g.width * 1e6, PeriodMS: g.period, BeforeCount: g.count, BeforeUA: g.charge / a.DurationS, BeforeWindow: g.window}
+		if options.GroupByAmplitude {
+			h.BeforeAmplitudeUA = &g.amplitude
 		}
+		r.Groups = append(r.Groups, h)
+	}
+	for i, match := range matchTrains(a.trains, b.trains, options.GroupByAmplitude) {
+		g := b.trains[i]
 		if match < 0 {
 			match = len(r.Groups)
 			r.Groups = append(r.Groups, Group{})
 		}
 		h := &r.Groups[match]
+		if options.GroupByAmplitude {
+			h.AfterAmplitudeUA = &g.amplitude
+		}
 		h.DurationUS, h.PeriodMS = g.width*1e6, g.period
 		h.AfterCount, h.AfterUA, h.AfterWindow = g.count, g.charge/b.DurationS, g.window
 	}

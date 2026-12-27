@@ -14,7 +14,7 @@ async function checkPicker(samples) {
   const note = {};
   const form = {
     querySelector: selector => selector === 'output' ? note : {},
-    elements: {before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, budgetUC:{value:''}, marker:{value:' D0 '}}
+    elements: {amplitude:{checked:false}, before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, budgetUC:{value:''}, marker:{value:' D0 '}}
   };
   const dialog = {addEventListener(){}, close(){}};
   const document = {getElementById: id => ({'ct-form':form, 'ct-dialog':dialog})[id] || {}};
@@ -45,6 +45,13 @@ async function checkPicker(samples) {
   assert.equal(result.budget_ua,3);
   // Older workers can report success without applying requested options.
   const valid = result;
+  form.elements.amplitude.checked = true;
+  form.onsubmit({preventDefault(){}});
+  await job;
+  assert.equal(result.group_by_amplitude,true);
+  assert.ok(result.groups.some(g => g.after_amplitude_ua > 0));
+  assert.deepEqual(result.marker,valid.marker);
+  form.elements.amplitude.checked = false;
   let reply;
   class CachedWorker {
     terminate() {}
@@ -52,6 +59,7 @@ async function checkPicker(samples) {
   }
   start(document, {loadComparison(report){result = report;}}, CachedWorker);
   for (reply of [
+    {...valid, group_by_amplitude:true},
     {...valid, status:'pass', marker:undefined},
     {...valid, marker:{...valid.marker,column:'D1'}},
     {...valid, budget_ua:null},

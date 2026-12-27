@@ -29,15 +29,16 @@ func summarize(deltas []float64) deltaStats {
 }
 
 type batchReport struct {
-	Schema      int              `json:"schema"`
-	Status      string           `json:"status"`
-	PairCount   int              `json:"pair_count"`
-	BudgetUA    *float64         `json:"budget_ua"`
-	ThresholdUA *float64         `json:"threshold_ua"`
-	DeltaUA     deltaStats       `json:"delta_ua"`
-	Marker      *batchMarker     `json:"marker,omitempty"`
-	Bootstrap   *bootstrapReport `json:"bootstrap,omitempty"`
-	Pairs       []pairResult     `json:"pairs"`
+	GroupByAmplitude bool             `json:"group_by_amplitude,omitempty"`
+	Schema           int              `json:"schema"`
+	Status           string           `json:"status"`
+	PairCount        int              `json:"pair_count"`
+	BudgetUA         *float64         `json:"budget_ua"`
+	ThresholdUA      *float64         `json:"threshold_ua"`
+	DeltaUA          deltaStats       `json:"delta_ua"`
+	Marker           *batchMarker     `json:"marker,omitempty"`
+	Bootstrap        *bootstrapReport `json:"bootstrap,omitempty"`
+	Pairs            []pairResult     `json:"pairs"`
 }
 
 type batchMarker struct {
@@ -113,6 +114,7 @@ func readBatch(manifest string, opts trail.Options, output string, resamples int
 	}
 
 	report := &batchReport{Schema: 1, Status: "compared", BudgetUA: opts.BudgetUA, ThresholdUA: opts.ThresholdUA}
+	report.GroupByAmplitude = opts.GroupByAmplitude
 	dir, _ := filepath.Split(manifest)
 	var currents, charges []float64
 	for {
@@ -214,6 +216,9 @@ func batch(manifest string, opts trail.Options, output string, resamples int, ou
 func (r *batchReport) writeText(out io.Writer) error {
 	w := bufio.NewWriter(out)
 	fmt.Fprintf(w, "%s  %d pairs  (after − before)\n", r.Status, r.PairCount)
+	if r.GroupByAmplitude {
+		fmt.Fprintln(w, "Pulse grouping uses width and mean excess amplitude.")
+	}
 	show := func(label, unit string, d *deltaStats) {
 		if d == nil {
 			fmt.Fprintf(w, "%s  n/a\n", label)

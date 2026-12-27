@@ -19,6 +19,12 @@ The [synthetic example](demo.go) simulates a sensor that wakes every second. Its
 
 Select **P01** under **Event families** in the [analyzer](https://snopshot26.github.io/coulombtrail/). Each new pulse adds 1 µC. Twenty pulses in ten seconds account for the entire increase. A 500 ms period gives you a place to start looking in the firmware.
 
+## Same width, two current levels
+
+If 1 ms pulses alternate between 10 and 30 µA above baseline, width alone combines them. Check **Group pulses by width and amplitude** in the browser or add [`-group-by-amplitude`](USAGE.md#separate-pulses-with-similar-widths) to `compare` or `batch`. The report shows the mean excess current of each family before and after the change.
+
+CoulombTrail matches as many compatible families as possible, then minimizes their total relative error. Splitting a group can change a review verdict. The integrated charge is unchanged. To connect a group to a specific operation, measure a marker.
+
 ## Measure a firmware operation, even below the pulse threshold
 
 Select **Compare CSVs** and use the files from the [sample ZIP](https://snopshot26.github.io/coulombtrail/sample.zip). Enter `D0` under **Operation marker column**. You can also inspect **Marked operations** in the preloaded example.
@@ -106,3 +112,14 @@ A quality warning returns **3**, so a questionable capture never silently passes
 The analyzer integrates current over sample intervals, estimates a quiet floor and groups excess charge by pulse width. It shows a representative window per group. Similar pulses can come from different tasks. Range switching can produce apparent spikes. Repeat the measurement and correlate it with firmware events before assigning a cause.
 
 The [analysis notes](USAGE.md) explain thresholds, rejected gaps and quality warnings. To reproduce the browser build, run `sh web/build.sh` with Python 3 and Go installed. Serve `docs/` over HTTP. The [WebAssembly test](web/test-wasm.cjs) compares the live engine with native Go on the same CSV files.
+
+## Verify a release
+
+[Distribution checks](https://github.com/snopshot26/coulombtrail/actions/workflows/distribution.yml) rebuild the archives and compare every attached file byte for byte on release publication. The package test runs the actual binaries on Linux and macOS (x86-64 and ARM64) and Windows (x86-64). It checks a known change in current and a failing budget on the generated capture pair.
+
+Starting with v0.6.0, check out the matching tag on Linux with Python 3.12 and Go 1.27.5. Download all release assets into `downloaded/`, excluding GitHub's automatic source archives. From a clean checkout and fresh environment run
+
+```sh
+python -m pip install numpy==2.5.5 pyjls==0.19.4
+python tools/distribution.py rebuilt --verify downloaded
+```

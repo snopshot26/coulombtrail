@@ -140,7 +140,7 @@ footer{padding:4px 0 28px}
 </section>
 </div>
 <details class="panel pad"><summary>Capture details and detection settings</summary><table aria-label="Trace statistics"><thead><tr><th>Measurement</th><th class="before">Before</th><th class="after">After</th></tr></thead><tbody id="stats"></tbody></table></details>
-<footer><p><b>Measurement limits</b> · This pair cannot estimate run-to-run uncertainty. Repeat under identical conditions. Families match by pulse width and period. Overlapping pulses can merge and timing alone cannot identify a firmware task.</p></footer>
+<footer><p><b>Measurement limits</b> · This pair cannot estimate run-to-run uncertainty. Repeat under identical conditions. Families match by width, period and optionally mean excess amplitude. Overlapping pulses can merge and timing alone cannot identify a firmware task.</p></footer>
 </div>
 </main>
 <script id="report" type="application/json">__REPORT_JSON__</script>
@@ -291,7 +291,9 @@ function select(i){
  });
  el('raw').hidden=el('windowTable').hidden=el('family').hidden=!g;
  set('family',g?.id??'');el('windows').replaceChildren();
- set('timing',g?'Mean width '+width(g.duration_us)+' · Period '+period(g):'No sample windows available.');
+ const levels = g && (g.before_amplitude_ua != null || g.after_amplitude_ua != null)
+   ? ' · Mean excess per pulse '+[g.before_amplitude_ua,g.after_amplitude_ua].map(x=>x==null?'—':fmt(x)+' µA').join(' → ') : '';
+ set('timing',g?'Mean width '+width(g.duration_us)+' · Period '+period(g)+levels:'No sample windows available.');
  set('context',g?'Time is relative to each event start. Lines hold each reading until the next sample.':'Check the threshold and quiet margins in both captures.');
  if(g){
   const windows=sides.map(s=>g[s+'_window']);
