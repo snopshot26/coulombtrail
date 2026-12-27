@@ -1,0 +1,218 @@
+// Command coulombtrail compares current captures or generates a synthetic pair.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	trail "github.com/snopshot26/coulombtrail"
+)
+
+const usage = `Usage:
+  coulombtrail demo [-out demo]
+  coulombtrail compare [-budget-ua N] [-threshold-ua N] [-json path|-] [-html path] before.csv after.csv
+
+A budget limits the increase in time-weighted mean current, in µA.
+Exit codes: 0 success, 1 over budget, 2 input/output error, 3 review required.`
+
+func main() {
+	code, err := run(os.Args[1:], os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "coulombtrail:", err)
+		code = 2
+	}
+	os.Exit(code)
+}
+
+func run(args []string, out io.Writer) (int, error) {
+	if len(args) == 0 {
+		return 2, errors.New(usage)
+	}
+	if args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		_, err := fmt.Fprintln(out, usage)
+		return 0, err
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	switch args[0] {
+	case "demo":
+		dir := flags.String("out", "demo", "directory")
+		if err := flags.Parse(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprintln(out, usage)
+				return 0, nil
+			}
+			return 2, err
+		}
+		if flags.NArg() != 0 {
+			return 2, errors.New(usage)
+		}
+		if err := os.MkdirAll(*dir, 0755); err != nil {
+			return 2, err
+		}
+		for i, name := range []string{"before.csv", "after.csv"} {
+			path := filepath.Join(*dir, name)
+			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+			if err != nil {
+				return 2, err
+			}
+			err = trail.WriteDemo(f, i == 1)
+			closeErr := f.Close()
+			if err != nil || closeErr != nil {
+				os.Remove(path)
+				return 2, errors.Join(err, closeErr)
+			}
+			fmt.Fprintln(out, path)
+		}
+		return 0, nil
+	case "compare":
+		return compare(flags, args[1:], out)
+	default:
+		return 2, errors.New(usage)
+	}
+}
+
+// Preserve symlink/.. components for the OS. Cleaning the path first can
+// select a different directory for conflict checks or temporary files.
+func splitReportPath(path string) (dir, name string) {
+	dir, name = filepath.Split(path)
+	if dir == "" {
+		dir = "."
+	}
+	return dir, name
+}
+
+func checkPaths(paths []string) error {
+	// Existing files can alias via hard links or symlinks. For new reports
+	// compare the parent directory identity and the missing filename.
+	type entry struct {
+		info os.FileInfo
+		name string
+	}
+	var seen []entry
+	for i, path := range paths {
+		info, err := os.Stat(path)
+		var name string
+		if i >= 2 && errors.Is(err, os.ErrNotExist) {
+			// A dangling symlink could point at the other, still missing report.
+			if _, linkErr := os.Lstat(path); linkErr == nil {
+				return fmt.Errorf("output %q has an unresolved target", path)
+			} else if !errors.Is(linkErr, os.ErrNotExist) {
+				return linkErr
+			}
+			var dir string
+			dir, name = splitReportPath(path)
+			info, err = os.Stat(dir)
+		}
+		if err != nil {
+			return err
+		}
+		if i >= 2 {
+			for j, other := range seen {
+				if name == other.name && os.SameFile(info, other.info) {
+					return fmt.Errorf("output %q conflicts with %q", path, paths[j])
+				}
+			}
+		}
+		seen = append(seen, entry{info, name})
+	}
+	return nil
+}
+
+// Stage reports alongside their destinations. A short write leaves the
+// previous report intact.
+func save(path string, write func(io.Writer) error) error {
+	dir, _ := splitReportPath(path)
+	f, err := os.CreateTemp(dir, ".coulombtrail-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = write(f)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
+	budget := flags.Float64("budget-ua", 0, "maximum mean current increase")
+	threshold := flags.Float64("threshold-ua", 0, "absolute event threshold")
+	html := flags.String("html", "", "HTML report path")
+	js := flags.String("json", "", "JSON report path or -")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(out, usage)
+			return 0, nil
+		}
+		return 2, err
+	}
+	if flags.NArg() != 2 {
+		return 2, errors.New(usage)
+	}
+	var opts trail.Options
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "budget-ua":
+			opts.BudgetUA = budget
+		case "threshold-ua":
+			opts.ThresholdUA = threshold
+		}
+	})
+	paths := append([]string{}, flags.Args()...)
+	if *html != "" {
+		paths = append(paths, *html)
+	}
+	if *js != "" && *js != "-" {
+		paths = append(paths, *js)
+	}
+	if err := checkPaths(paths); err != nil {
+		return 2, err
+	}
+	r, err := trail.Compare(flags.Arg(0), flags.Arg(1), opts)
+	if err != nil {
+		return 2, err
+	}
+	if *html != "" {
+		if err := save(*html, func(w io.Writer) error { return trail.WriteHTML(w, r) }); err != nil {
+			return 2, err
+		}
+	}
+	encode := func(w io.Writer) error { return json.NewEncoder(w).Encode(r) }
+	if *js == "-" {
+		if err := encode(out); err != nil {
+			return 2, err
+		}
+	} else {
+		if *js != "" {
+			if err := save(*js, encode); err != nil {
+				return 2, err
+			}
+		}
+		fmt.Fprintf(out, "%s  %.6g → %.6g µA  (%+.6g µA, %+.6g µC/h)\n", r.Status, r.Before.MeanUA, r.After.MeanUA, r.DeltaUA, r.ExtraUCPerHour)
+		fmt.Fprintf(out, "Background %+.6g µA\n", r.After.BackgroundUA-r.Before.BackgroundUA)
+		for _, g := range r.Groups {
+			period := "unknown"
+			if g.PeriodMS != nil {
+				period = fmt.Sprintf("%.6g ms", *g.PeriodMS)
+			}
+			fmt.Fprintf(out, "%s  %.6g µs, period %s, %d → %d pulses, %+.6g µA\n", g.ID, g.DurationUS, period, g.BeforeCount, g.AfterCount, g.DeltaUA)
+		}
+		for _, s := range r.Warnings {
+			fmt.Fprintln(out, "Review:", s)
+		}
+	}
+	switch r.Status {
+	case "fail":
+		return 1, nil
+	case "review":
+		return 3, nil
+	}
+	return 0, nil
+}

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoulombTrail · Current comparison</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1014;--panel:#11191e;--line:#29373e;--ink:#ecf4f5;--muted:#a2b4bc;--before:#70cbff;--after:#ffc174;--mint:#78edc1;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.wrap{width:min(1300px,94%);margin:auto}
+header{border-bottom:1px solid var(--line);background:#10171b}
+.bar,.tools,.row,.brand,.key{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bar,.row{justify-content:space-between}
+.bar{padding:15px 0}
+.brand{font-size:19px;font-weight:700;letter-spacing:-.65px}
+.mark{height:32px;width:32px;border:1px solid #36594f;border-radius:7px;background:#16332c;position:relative}
+.mark:after{content:"";position:absolute;inset:7px 4px;background:var(--mint);clip-path:polygon(0 72%,20% 72%,20% 10%,52% 10%,52% 72%,68% 72%,68% 40%,77% 40%,77% 72%,100% 72%,100% 84%,43% 84%,43% 22%,29% 22%,29% 84%,0 84%)}
+button{cursor:pointer;border:1px solid #3a4a51;background:#19232a;color:var(--ink);border-radius:6px;padding:9px 14px;font:600 13px/1.35 system-ui}
+button:hover{background:#27383f}
+button:disabled{opacity:.55;cursor:default}
+#ct-open{background:var(--mint);color:#06251c;border-color:transparent}
+#ct-open:hover{background:#a2fadb}
+:focus-visible{outline:3px solid var(--mint);outline-offset:3px}
+[hidden]{display:none!important}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.9px}
+h2{font-size:17px;font-weight:620;letter-spacing:-.3px}
+.intro{margin:26px 0 14px}
+p,small,.muted,summary{color:var(--muted)}
+small{font-size:12px}
+.status,.label,.tag{font:600 11px/1.5 var(--mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+.status,.tag{border:1px solid var(--line);padding:4px 9px;border-radius:4px}
+.tag{color:var(--mint);border-color:#36594f}
+.status[data-state=fail],#error{color:#ff9d93}
+.status[data-state=pass]{color:var(--mint)}
+.status[data-state=review],.after{color:var(--after)}
+.before{color:var(--before)}
+.panel{border:1px solid var(--line);background:var(--panel);border-radius:10px;margin-bottom:16px;min-width:0}
+.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:17px 0}
+.metric{padding:0 22px;display:flex;flex-direction:column;justify-content:center;overflow-wrap:anywhere}
+.metric+.metric{border-left:1px solid var(--line)}
+.metric strong{font:500 clamp(21px,2.45vw,34px)/1.5 var(--mono);letter-spacing:-1.3px}
+.metric small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric:last-child strong{font-size:clamp(18px,2vw,26px);line-height:1.95}
+#change{color:var(--mint)}
+.pad{padding:17px 20px}
+.key{font:12px var(--mono);gap:15px}
+.key span:before,.label.before:before,.label.after:before{content:"";display:inline-block;width:14px;height:2px;background:currentColor;vertical-align:middle;margin-right:7px}
+.switch{display:flex;background:#0a1116;border-radius:6px;padding:3px;gap:2px}
+.switch button{background:none;border:0;color:var(--muted);padding:6px 10px;font-size:12px;border-radius:4px}
+.switch button[aria-pressed=true]{background:#293940;color:var(--ink)}
+canvas{display:block;width:100%;height:260px;background:#090f13;border-block:1px solid var(--line);cursor:crosshair;touch-action:pan-y}
+.reading{font:12px/1.6 var(--mono);display:flex;gap:5px 18px;flex-wrap:wrap;align-items:center;padding:10px 20px;color:var(--ink)}
+.help{font:12px/1.4 system-ui;color:var(--muted);margin-left:auto}
+.split{display:grid;grid-template-columns:1.08fr 1fr;gap:16px}
+.split p,.detail p,footer{font-size:13px}
+table{width:100%;border-collapse:collapse;font:13px/1.45 var(--mono);text-align:right}
+th,td{padding:10px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+th{font:500 12px/1.5 system-ui;color:var(--muted)}
+tr>*:first-child{text-align:left;padding-left:20px}
+tr>*:last-child{padding-right:20px}
+thead{background:#0e151a}
+#events tr{cursor:pointer}
+#events tr:hover{background:#18272d}
+#events .active{background:#17302c;box-shadow:inset 3px 0 var(--mint)}
+#events button{font:600 13px var(--mono);padding:7px 9px}
+.active button{color:var(--mint);border-color:#427864;background:#142623}
+td small{display:block;font:12px/1.5 system-ui}
+tfoot tr:last-child{font-weight:bold}
+#raw{height:200px;cursor:auto}
+#notice{padding:14px 20px;border-color:#654d30;color:var(--after);overflow-wrap:anywhere}
+ul{padding-left:20px;margin:6px 0 0}
+details{margin-bottom:16px}
+summary{cursor:pointer;font-weight:600}
+details[open] summary{margin-bottom:12px}
+footer{padding:4px 0 28px}
+#error{margin-block:18px}
+@media(max-width:940px){.split{grid-template-columns:1fr;gap:0}.metric{padding:0 12px}.help{width:100%}}
+@media(max-width:750px){.summary{grid-template-columns:1fr 1fr;padding:0}.metric{padding:12px}.metric:nth-child(3){border-left:none}.metric:nth-child(n+3){border-top:1px solid var(--line)}.metric:last-child strong{line-height:1.75}.pad{padding:14px}.bar{gap:14px}.tools{gap:6px}.tools>button{padding:9px 10px}.intro{margin-top:18px}.reading{padding:10px 14px}.key{gap:10px}table{font-size:12px}th,td{padding:9px 4px}tr>*:first-child{padding-left:12px}tr>*:last-child{padding-right:12px}.label{font-size:10px}#events button{padding:7px 5px}}
+@media(max-width:420px){.metric strong{font-size:19px}.metric:last-child strong{font-size:16px}.tools>button{font-size:12px;padding:8px}.summary small{font-size:11px}.detail table{table-layout:fixed}.detail td{font-size:11px}}
+</style>
+</head>
+<body>
+<header><div class="wrap bar">
+<div class="brand"><span class="mark" aria-hidden="true"></span>CoulombTrail</div>
+<div class="tools"><!--CSV_TOOL--><button id="export" disabled>Export JSON</button><button id="reset" hidden>Reset</button></div>
+</div></header>
+<main class="wrap">
+<noscript>Enable JavaScript to inspect this offline report.</noscript>
+<p role="alert" id="error" hidden></p>
+<div id="view" hidden>
+<div class="row intro"><h1>Current comparison</h1><span id="gate" class="status" role="status"></span></div>
+<section class="panel summary" aria-label="Mean current summary">
+<div class="metric"><span class="label">Mean change</span><strong id="change"></strong><small>After − before</small></div>
+<div class="metric"><span class="label before">Before</span><strong id="bm"></strong><small id="bn"></small></div>
+<div class="metric"><span class="label after">After</span><strong id="am"></strong><small id="an"></small></div>
+<div class="metric"><span class="label">Charge change / h</span><strong id="charge"></strong><small>If the workload repeats</small></div>
+</section>
+<section class="panel" id="notice" hidden><b>Review measurements</b><ul id="warnings"></ul></section>
+<section class="panel">
+<div class="pad row"><div class="row"><h2>Capture overview</h2><div class="key"><span class="before">Before</span><span class="after">After</span></div></div>
+<div class="switch" role="group" aria-label="Overview statistic"><button id="range" aria-pressed="true">Min / max</button><button id="mean" aria-pressed="false">Mean</button></div></div>
+<canvas id="overview" tabindex="0" role="slider" aria-label="Capture time cursor" aria-describedby="hint"></canvas>
+<div class="reading"><span id="time"></span><span class="before" id="br"></span><span class="after" id="ar"></span><span class="help" id="hint">Point or use ← → to inspect time bins</span></div>
+</section>
+<div class="split">
+<section class="panel">
+<div class="pad"><div class="row"><h2>Event families</h2><span class="label">Mean µA</span></div><p>Select a family to inspect its first pulse.</p></div>
+<table aria-label="Mean current contributions in microamps">
+<thead><tr><th>Family</th><th>Period</th><th class="before">Before</th><th class="after">After</th><th>Change</th></tr></thead>
+<tbody id="events"></tbody><tfoot id="sums"></tfoot>
+</table>
+<div class="pad"><p id="empty" hidden>No pulse families detected. All measured current is included in background.</p><p>Each contribution is excess pulse charge divided by capture duration. Background includes the current floor and residual activity.</p></div>
+</section>
+<section class="panel detail">
+<div class="pad"><div class="row"><h2>Raw samples</h2><span class="tag" id="family" aria-live="polite"></span></div><p id="timing"></p></div>
+<canvas id="raw" role="img" aria-label="Raw pulse windows in time relative to each pulse start"></canvas>
+<table id="windowTable" aria-label="First pulse in each capture"><thead><tr><th>Trace</th><th>Start</th><th>Width</th><th>Excess</th></tr></thead><tbody id="windows"></tbody></table>
+<p class="pad" id="context"></p>
+</section>
+</div>
+<details class="panel pad"><summary>Capture details and detection settings</summary><table aria-label="Trace statistics"><thead><tr><th>Measurement</th><th class="before">Before</th><th class="after">After</th></tr></thead><tbody id="stats"></tbody></table></details>
+<footer><p><b>Measurement limits</b> · This pair cannot estimate run-to-run uncertainty. Repeat under identical conditions. Families match by pulse width and period. Overlapping pulses can merge and timing alone cannot identify a firmware task.</p></footer>
+</div>
+</main>
+<script id="report" type="application/json">__REPORT_JSON__</script>
+<script>
+(()=>{
+'use strict';
+const el=id=>document.getElementById(id), set=(id,s)=>el(id).textContent=s;
+const sides=['before','after'], names=['Before','After'], colors=['#70cbff','#ffc174'];
+const fmt=n=>Math.abs(n)>0 && Math.abs(n)<0.0001?n.toExponential(2):n.toLocaleString('en-US',{maximumSignificantDigits:6});
+const signed=n=>Math.abs(n)<1e-9?'0':(n>0?'+':'−')+fmt(Math.abs(n));
+const period=g=>g.period_ms==null?'Unknown':fmt(g.period_ms)+' ms';
+const width=us=>us>=999.999999?fmt(us/1000)+' ms':fmt(us)+' µs';
+let initial,report,index=0,mean=false,cursor=0,axis,points=[];
+function row(parent,cells){
+ const tr=el(parent).insertRow();
+ for(const c of cells)tr.insertCell().textContent=c;
+ return tr;
+}
+function validate(r){
+ const finite=Number.isFinite, nums=(t,keys)=>t&&keys.every(k=>finite(t[k]));
+ const samples=(a,n)=>Array.isArray(a)&&a.every(p=>Array.isArray(p)&&p.length===n&&p.every(finite));
+ if(r?.schema!==1||!['pass','fail','compared','review'].includes(r.status)||!nums(r,['delta_ua','extra_uc_per_hour'])||
+ !(r.budget_ua===null||finite(r.budget_ua))||!Array.isArray(r.groups??[])||!Array.isArray(r.warnings??[]))return false;
+ for(const side of sides){
+  const t=r[side];
+  if(!nums(t,['samples','duration_s','interval_us','mean_ua','background_ua','floor_ua','threshold_ua','peak_ua'])||t.duration_s<=0||!samples(t.overview??[],4))return false;
+ }
+ return (r.groups??[]).every(g=>nums(g,['duration_us','before_count','after_count','before_ua','after_ua','delta_ua'])&&
+ (g.period_ms==null||finite(g.period_ms))&&sides.every(side=>{
+  const w=g[side+'_window'];
+  return w==null||nums(w,['start_s','end_s','charge_uc'])&&samples(w.samples??[],2);
+ }));
+}
+function message(){
+ el('error').hidden=false;
+ set('error','Cannot read this comparison. Generate a new schema 1 report.'+(report?' The previous comparison is still displayed.':''));
+}
+function load(r){
+ if(!validate(r)){message();return false}
+ report=r;index=0;mean=false;
+ const b=r.before,a=r.after,groups=r.groups??[];
+ el('error').hidden=true;el('export').disabled=false;
+ el('view').hidden=false;el('reset').hidden=!initial||r===initial;
+ el('gate').dataset.state=r.status;
+ const precise = r.status==='fail' && signed(r.budget_ua)===signed(r.delta_ua);
+ const decision = n => precise ? (n>0?'+':'')+String(n) : signed(n);
+ set('gate',r.status+' · '+(r.budget_ua===null?'No budget':'Budget '+decision(r.budget_ua)+' µA'));
+ set('change',decision(r.delta_ua)+' µA');set('charge',signed(r.extra_uc_per_hour)+' µC');
+ set('bm',fmt(b.mean_ua)+' µA');set('am',fmt(a.mean_ua)+' µA');
+ set('bn',b.name);set('an',a.name);el('bn').title=b.name;el('an').title=a.name;
+ for(const id of ['warnings','events','stats','sums'])el(id).replaceChildren();
+ el('notice').hidden=!r.warnings?.length;
+ for(const warning of r.warnings??[]){
+  const li=document.createElement('li');li.textContent=warning;el('warnings').append(li);
+ }
+ for(const [title,k,unit] of [['Samples','samples',''],['Duration','duration_s',' s'],['Interval','interval_us',' µs'],['Floor','floor_ua',' µA'],['Threshold','threshold_ua',' µA'],['Peak','peak_ua',' µA']]){
+  row('stats',[title,...[b,a].map(t=>fmt(t[k])+unit)]);
+ }
+ el('empty').hidden=!!groups.length;
+ groups.forEach((g,i)=>{
+  const tr=row('events',['',period(g),fmt(g.before_ua),fmt(g.after_ua),signed(g.delta_ua)]);
+  const button=document.createElement('button');button.textContent=g.id;button.setAttribute('aria-controls','windowTable');
+  tr.cells[0].append(button);
+  sides.forEach((side,j)=>{
+   const sub=document.createElement('small'),n=g[side+'_count'];
+   sub.textContent=fmt(n)+(n===1?' pulse':' pulses');tr.cells[j+2].append(sub);
+  });
+  tr.onclick=()=>select(i);
+ });
+ for(const [title,key,delta] of [['Background','background_ua',a.background_ua-b.background_ua],['Total','mean_ua',r.delta_ua]]){
+  row('sums',[title,fmt(b[key]),fmt(a[key]),signed(delta)]).cells[0].colSpan=2;
+ }
+ points=[...new Set(sides.flatMap(s=>(r[s].overview??[]).map(p=>p[0])))].sort((x,y)=>x-y);
+ el('overview').setAttribute('aria-valuemin',0);
+ el('overview').setAttribute('aria-valuemax',Math.max(0,points.length-1));
+ el('overview').tabIndex=points.length?0:-1;
+ select(0);return true;
+}
+function select(i){
+ index=i;
+ const g=report.groups?.[i];
+ [...el('events').rows].forEach((r,j)=>{
+  r.classList.toggle('active',i===j);r.querySelector('button').setAttribute('aria-pressed',i===j);
+ });
+ el('raw').hidden=el('windowTable').hidden=el('family').hidden=!g;
+ set('family',g?.id??'');el('windows').replaceChildren();
+ set('timing',g?'Mean width '+width(g.duration_us)+' · Period '+period(g):'No sample windows available.');
+ set('context',g?'Time is relative to each event start. Lines hold each reading until the next sample.':'Check the threshold and quiet margins in both captures.');
+ if(g){
+  const windows=sides.map(s=>g[s+'_window']);
+  windows.forEach((w,j)=>{
+   const tr=row('windows',[names[j],...(w?[fmt(w.start_s)+' s',width((w.end_s-w.start_s)*1e6),fmt(w.charge_uc)+' µC']:['No matching pulse'])]);
+   if(!w)tr.cells[1].colSpan=3;
+   tr.cells[0].className=sides[j];
+  });
+  if(windows.some(w=>w?.truncated))el('context').append(' Window truncated. Charge covers the full event.');
+  cursor=nearest((windows[1]??windows[0])?.start_s??0);
+ }else cursor=0;
+ render();
+}
+function nearest(t){
+ let i=0;while(i+1<points.length&&points[i+1]<=t)i++;
+ return i;
+}
+function render(){
+ if(!report)return;
+ overview();
+ const g=report.groups?.[index];if(!g)return;
+ const data=sides.map(s=>{
+  const w=g[s+'_window'];
+  return (w?.samples??[]).map(([x,y])=>[(x-w.start_s)*1000,y,y,y]);
+ });
+ plot('raw',data,null);
+}
+function overview(){
+ const data=sides.map(s=>report[s].overview??[]);
+ el('mean').setAttribute('aria-pressed',mean);el('range').setAttribute('aria-pressed',!mean);
+ axis=plot('overview',data,points[cursor]);
+ const time=points[cursor];
+ set('time',time==null?'':fmt(time)+' s');
+ data.forEach((a,j)=>{
+  let p;
+  if(time<report[sides[j]].duration_s)for(const bin of a){if(bin[0]>time)break;p=bin}
+  set(j?'ar':'br',names[j]+' '+(!p?'—':(mean?fmt(p[3]):fmt(p[1])+'…'+fmt(p[2]))+' µA'));
+ });
+ el('overview').setAttribute('aria-valuenow',cursor);
+ el('overview').setAttribute('aria-valuetext',['time','br','ar'].map(id=>el(id).textContent).join(', '));
+}
+function plot(id,data,mark){
+ const raw=id==='raw',c=el(id),w=c.clientWidth,h=c.clientHeight,d=Math.min(devicePixelRatio||1,3);
+ c.width=w*d;c.height=h*d;
+ const ctx=c.getContext('2d');ctx.scale(d,d);
+ const left=60,right=w-24,bottom=h-28,top=12;
+ const label=(text,x,y,color='#a2b4bc',align='center')=>{
+  ctx.font='11px monospace';ctx.fillStyle=color;ctx.textAlign=align;ctx.fillText(text,x,y);
+ };
+ const line=(x,y,u,v,color,width=1)=>{
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+ };
+ const all=data.flat();
+ if(!all.length){label('No samples available',w/2,h/2);return null}
+ const start=raw?Math.min(...all.map(p=>p[0])):0;
+ const end=raw?Math.max(...all.map(p=>p[0])):Math.max(report.before.duration_s,report.after.duration_s);
+ const span=end-start||1,x=t=>left+(t-start)/span*(right-left);
+ const avg=!raw&&mean;
+ const lo=Math.min(0,...all.map(p=>p[avg?3:1])),hi=Math.max(0,...all.map(p=>p[avg?3:2]));
+ const scale=Math.max(-lo,hi)>=1000?1000:1;
+ const tick=n=>Number(n.toPrecision(3)).toString();
+ const ticks=w<470?4:w<800?6:10;
+ for(let i=0;i<=ticks*5;i++){
+  const f=i/(ticks*5),u=left+f*(right-left);
+  line(u,top,u,bottom,i%5?'#111d22':'#243139');
+  if(!(i%5))label(tick(start+span*f)+(raw?' ms':' s'),u,h-9);
+ }
+ const height=(bottom-top)/2;
+ data.forEach((a,j)=>{
+  const base=top+j*height, color=colors[j],y=n=>base+height-11-(n-lo)/(hi-lo||1)*(height-30);
+  label(names[j],left-9,base+10,color,'right');
+  if(!a.length){label('No samples',w/2,base+height/2);return}
+  for(let k=0;k<=4;k++){
+   const v=lo+(hi-lo||1)*k/4;
+   line(left,y(v),right,y(v),'#1f2d34');
+   if(k===0||k===4)label(tick(v/scale),left-9,y(v)+4,'#a2b4bc','right');
+  }
+  label(scale===1?'µA':'mA',left-9,base+height/2+7,'#a2b4bc','right');
+  ctx.beginPath();
+  a.forEach(([t,min,max,m],i)=>{
+   const u=x(t),v=y(m),next=x(a[i+1]?.[0]??(raw?t:report[sides[j]].duration_s));
+   if(i===0)ctx.moveTo(u,v);
+   if(!raw&&!avg){ctx.lineTo(u,y(min));ctx.lineTo(u,y(max))}
+   ctx.lineTo(u,v);ctx.lineTo(next,v);
+  });
+  ctx.strokeStyle=color;ctx.lineWidth=1.65;ctx.lineJoin='round';ctx.stroke();
+ });
+ if(raw)mark=start<=0&&end>=0?0:null;
+ if(mark!=null){
+  const u=x(mark);ctx.setLineDash([4,4]);line(u,top,u,bottom,'#78edc1');
+  ctx.fillStyle='#78edc1';ctx.beginPath();ctx.moveTo(u-5,4);ctx.lineTo(u+5,4);ctx.lineTo(u,11);ctx.fill();
+ }
+ return {left,right,end};
+}
+el('mean').onclick=()=>{mean=true;overview()};
+el('range').onclick=()=>{mean=false;overview()};
+function point(e){
+ if(!axis)return;
+ const px=e.clientX-el('overview').getBoundingClientRect().left;
+ const i=nearest((px-axis.left)/(axis.right-axis.left)*axis.end);
+ if(cursor!==i){cursor=i;overview()}
+}
+el('overview').onpointermove=point;el('overview').onpointerdown=point;
+el('overview').onkeydown=e=>{
+ const i=({ArrowLeft:cursor-1,ArrowRight:cursor+1,ArrowUp:cursor+1,ArrowDown:cursor-1,PageUp:cursor+10,PageDown:cursor-10,Home:0,End:points.length-1})[e.key];
+ if(i==null||!points.length)return;
+ e.preventDefault();cursor=Math.max(0,Math.min(i,points.length-1));overview();
+};
+el('export').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}));
+ const link=document.createElement('a');link.href=url;link.download='coulombtrail.json';link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),10000);
+};
+el('reset').onclick=()=>load(initial);
+window.loadComparison=load;
+window.addEventListener('resize',render);
+try{
+ const r=JSON.parse(el('report').textContent);
+ if(validate(r))initial=r;
+ load(r);
+}catch(e){console.error(e);message()}
+})();
+</script>
+</body>
+</html>

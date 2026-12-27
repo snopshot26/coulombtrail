@@ -1,0 +1,70 @@
+# Running CoulombTrail
+
+Use Go 1.22 or newer. Analysis runs locally with the standard library. Build the binary to preserve gate exit codes in CI.
+
+```sh
+go build -o coulombtrail ./cmd/coulombtrail
+./coulombtrail demo -out demo
+./coulombtrail compare -html report.html -json report.json demo/before.csv demo/after.csv
+./coulombtrail compare -budget-ua 1 -json - demo/before.csv demo/after.csv > gate.json
+```
+
+The last command deliberately exits 1. Both synthetic captures have 10 s at 10 kHz, a 3 µA floor and a 4 mA excess for 2 ms every second. The second adds 1 mA for 1 ms every 500 ms. The 20 new pulses add 20 µC in 10 s. The mean rises from 11 to 13 µA, equivalent to an extra 7,200 µC per hour **if the workload repeats**.
+
+The demo command refuses to overwrite existing captures. Report files replace previous outputs on successful writes. Use distinct paths in existing directories. Reports include source basenames and raw samples.
+
+## Compare captures
+
+Record the same board, supply voltage, range, sample rate and workload duration. Leave quiet margins around several complete cycles. Use repeated measurements to confirm findings.
+
+```sh
+./coulombtrail compare -threshold-ua 25 -budget-ua 0.5 -html comparison.html old.csv new.csv
+```
+
+Put flags before paths. The optional absolute threshold in µA must exceed both estimated floors. The budget bounds **after mean minus before mean** in µA. Negative budgets require an improvement. A numerical tolerance of 1e-9 µA applies at equality.
+
+| Exit | JSON status | Meaning |
+| --- | --- | --- |
+| 0 | compared or pass | Ungated comparison or within budget |
+| 1 | fail | Above budget |
+| 2 | No new verdict | Invalid arguments, rejected data or I/O failure. Read stderr and discard old reports |
+| 3 | review | Quality warnings override the verdict. Inspect warnings and repeat the measurement |
+
+Use `-json -` for JSON alone on stdout. Requested reports are written even on exit 1 or 3.
+
+## Input
+
+Export a CSV with a header and at least two observations, as in this Nordic PPK2-style excerpt.
+
+```csv
+Timestamp(ms),Current(µA),D0
+0.00,3.2,0
+0.01,3.1,0
+0.02,3.3,0
+```
+
+- One Time or Timestamp column in s, ms, us or ns and one Current column in A, mA, uA or nA. Parentheses, brackets, spaces and underscores are accepted. Micro can be u, µ or μ.
+- UTF-8 with optional BOM. Comma, semicolon or tab separator. Use decimal points, or decimal commas with semicolon or tab separators. No thousands separators. Extra channels are ignored. Keep a constant field count, one record per line under 64 KiB.
+- Repeated or decreasing times, nonfinite readings and intervals above 1.5 times the median stop analysis. Check export precision. A uniformly decimated file can still look regular.
+- Review covers fewer than 100 samples, interval variations over 20%, boundary pulses, duty above 35%, groups with fewer than three pulses, irregular periods, or widths averaging under 1.9 samples. Differences above 10% of the larger recording duration or sample interval also trigger review.
+
+## Method and limitations
+
+A first pass estimates the median interval, median current floor and median absolute deviation (MAD) using deterministic reservoirs of up to 65,536 readings. A second pass checks the file digest and integrates every sample with a left hold until the next timestamp. The last reading has no inferred duration. The overall mean is charge divided by elapsed time and is independent of pulse classification.
+
+Pulses span consecutive intervals strictly above threshold. Automatic detection uses each floor plus the greater of 0.5 µA and eight MADs. Event charge integrates current above the floor. Group contribution is total excess charge divided by full trace duration. Background is the residual, including the floor under pulses and all activity below threshold. The background change plus group changes equals the measured delta within rounding.
+
+Events join the first group with mean width within 15% of the larger width. For three or more events a period is reported if at least 80% of sampled start-to-start intervals agree with the median within 10%. At most 1,024 intervals per group are sampled. Groups across traces are matched greedily by closest compatible width and period using the same tolerances. Unknown periods only match other unknown periods. A changed rhythm can appear as removed and added groups.
+
+This assumes mostly quiet time. High duty can bias the floor and hide pulses. Overlapping events merge. Equal-width tasks may mix. Small pulses can remain in background. A group describes timing and cannot identify a task or distinguish regulator activity from a range change. Check GPIO markers or another instrument. The gate tests one pair without estimating run-to-run uncertainty or battery life.
+
+## Report schema and Go API
+
+Schema 1 uses units in field names. Times are relative to each capture's first observation.
+
+- Root fields are `schema`, `status`, nullable `budget_ua`, `delta_ua`, `extra_uc_per_hour`, `warnings`, `before`, `after` and `groups`.
+- Each trace has `name`, `samples`, `duration_s`, `interval_us`, `mean_ua`, `background_ua`, `floor_ua`, `threshold_ua`, `peak_ua` and `overview`. Up to 1,000 equal time bins store [start seconds, minimum µA, maximum µA, weighted mean µA].
+- Groups are sorted by absolute change. Each has a local `id`, `duration_us`, nullable `period_ms`, `before_count`, `after_count`, `before_ua`, `after_ua`, `delta_ua`, `before_window` and `after_window`. Matched groups use after timing. Missing sides have null windows and zero contribution.
+- First event windows give `start_s`, exclusive `end_s`, excess `charge_uc`, `truncated` and raw `samples` as [seconds, µA]. A rolling buffer keeps 2,112 observations with up to 64 additional context samples. Long pulses may show only their tail. The integral always uses the full event. More than 96 width groups per file stops analysis.
+
+Import `github.com/snopshot26/coulombtrail`. Call `Compare(beforePath, afterPath, Options{})` for seekable files or `CompareBytes(beforeCSV, afterCSV, Options{})` for in-memory slices. Both return `(*Report, error)`. Set `Options.BudgetUA` and `Options.ThresholdUA` using pointers to float64 values. Check status even when the error is nil. Use `WriteHTML(writer, report)` or the standard JSON encoder. Run `go test ./...` and `go vet ./...` to verify changes.

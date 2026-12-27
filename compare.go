@@ -1,0 +1,110 @@
+package coulombtrail
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"sort"
+)
+
+// Compare reads each seekable CSV twice and produces a bounded-size report.
+// Incomplete or malformed captures return an error instead of a budget verdict.
+func Compare(before, after string, options Options) (*Report, error) {
+	left, err := os.Open(before)
+	if err != nil {
+		return nil, err
+	}
+	defer left.Close()
+	right, err := os.Open(after)
+	if err != nil {
+		return nil, err
+	}
+	defer right.Close()
+	return compare(left, right, before, after, options)
+}
+
+// CompareBytes runs the same analyzer on CSV data held in memory.
+func CompareBytes(before, after []byte, opts Options) (*Report, error) {
+	return compare(bytes.NewReader(before), bytes.NewReader(after), "before.csv", "after.csv", opts)
+}
+
+func compare(left, right io.ReadSeeker, before, after string, options Options) (*Report, error) {
+	for _, v := range []*float64{options.BudgetUA, options.ThresholdUA} {
+		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
+			return nil, fmt.Errorf("options must be finite")
+		}
+	}
+	a, err := analyze(left, before, options.ThresholdUA)
+	if err != nil {
+		return nil, fmt.Errorf("before: %w", err)
+	}
+	b, err := analyze(right, after, options.ThresholdUA)
+	if err != nil {
+		return nil, fmt.Errorf("after: %w", err)
+	}
+	r := &Report{Schema: 1, Status: "compared", Before: a.Trace, After: b.Trace, DeltaUA: b.MeanUA - a.MeanUA, Warnings: []string{}, Groups: []Group{}}
+	r.ExtraUCPerHour = r.DeltaUA * 3600
+	for _, msg := range a.warnings {
+		r.Warnings = append(r.Warnings, "Before: "+msg)
+	}
+	for _, msg := range b.warnings {
+		r.Warnings = append(r.Warnings, "After: "+msg)
+	}
+	if !closeTo(a.DurationS, b.DurationS, .1) {
+		r.Warnings = append(r.Warnings, "Recording lengths differ by over 10%. Match scenario durations.")
+	}
+	if !closeTo(a.IntervalUS, b.IntervalUS, .1) {
+		r.Warnings = append(r.Warnings, "Sample intervals differ by over 10%. Match the capture rates.")
+	}
+	for _, g := range a.trains {
+		r.Groups = append(r.Groups, Group{DurationUS: g.width * 1e6, PeriodMS: g.period, BeforeCount: g.count, BeforeUA: g.charge / a.DurationS, BeforeWindow: g.window})
+	}
+	for _, g := range b.trains {
+		match, best := -1, math.Inf(1)
+		for i, h := range r.Groups {
+			width := g.width * 1e6
+			if h.AfterCount > 0 || !closeTo(width, h.DurationUS, .15) || (h.PeriodMS == nil) != (g.period == nil) {
+				continue
+			}
+			distance := math.Abs(width-h.DurationUS) / width
+			if g.period != nil {
+				if !closeTo(*h.PeriodMS, *g.period, .1) {
+					continue
+				}
+				distance += math.Abs(*h.PeriodMS-*g.period) / *g.period
+			}
+			if distance < best {
+				match, best = i, distance
+			}
+		}
+		if match < 0 {
+			match = len(r.Groups)
+			r.Groups = append(r.Groups, Group{})
+		}
+		h := &r.Groups[match]
+		h.DurationUS, h.PeriodMS = g.width*1e6, g.period
+		h.AfterCount, h.AfterUA, h.AfterWindow = g.count, g.charge/b.DurationS, g.window
+	}
+	for i := range r.Groups {
+		g := &r.Groups[i]
+		g.DeltaUA = g.AfterUA - g.BeforeUA
+	}
+	sort.SliceStable(r.Groups, func(i, j int) bool { return math.Abs(r.Groups[i].DeltaUA) > math.Abs(r.Groups[j].DeltaUA) })
+	for i := range r.Groups {
+		r.Groups[i].ID = fmt.Sprintf("P%02d", i+1)
+	}
+	if options.BudgetUA != nil {
+		limit := *options.BudgetUA
+		r.BudgetUA = &limit
+		r.Status = "pass"
+		if r.DeltaUA-limit > 1e-9 {
+			r.Status = "fail"
+		}
+	}
+	if len(r.Warnings) > 0 {
+		r.Status = "review"
+	}
+	return r, nil
+}

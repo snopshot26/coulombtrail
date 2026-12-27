@@ -1,0 +1,80 @@
+<button id="ct-open" type="button">Compare CSVs</button>
+<dialog id="ct-dialog" aria-labelledby="ct-title">
+<style>
+#ct-dialog{box-sizing:border-box;background:#111c20;color:#e4eee8;border:1px solid #627879;border-radius:15px;padding:clamp(16px,4vw,32px);width:min(94vw,510px);font:15px/1.5 system-ui;text-align:left;letter-spacing:normal;text-transform:none}
+#ct-dialog::backdrop{background:#08121bc7}
+#ct-dialog h2{font:650 24px/1.25 system-ui;color:white;margin:0}
+#ct-dialog p{font-size:14px;color:#c2cccc;margin:.8em 0}
+#ct-dialog form{display:grid;gap:14px}
+#ct-dialog label{display:grid;gap:4px;color:#b2d6ce;font:500 14px system-ui}
+#ct-dialog input{font:14px system-ui;max-width:100%;box-sizing:border-box;width:100%;border:1px solid #456361;color:white;background:#102527;border-radius:6px;padding:10px}
+#ct-dialog a{color:#9af0d7;text-decoration:underline}
+#ct-dialog button{cursor:pointer;padding:10px 16px;background:transparent;border:1px solid #627879;border-radius:7px;color:white;font:600 14px system-ui}
+#ct-dialog button[type=submit]{background:#a6efca;color:#061910}
+#ct-dialog button:disabled{opacity:.6;cursor:wait}
+#ct-dialog output{white-space:normal;overflow-wrap:anywhere;color:#ffd5a7}
+</style>
+<h2 id="ct-title">Compare two recordings</h2>
+<p>The analyzer runs locally in this tab. Use two CSVs up to 24 MiB each from the same test, with columns like <code>Timestamp (ms),Current (µA)</code>. For longer captures use the CLI.</p>
+<p><a href="sample.zip" download>Download a sample pair</a> · <a href="https://github.com/snopshot26/coulombtrail/blob/main/USAGE.md">Accepted formats</a></p>
+<form id="ct-form">
+<label>Before<input name="before" type="file" accept=".csv,.tsv,.txt" required></label>
+<label>After<input name="after" type="file" accept=".csv,.tsv,.txt" required></label>
+<label>Allowed increase in mean current (µA, optional)<input name="budget" type="number" step="any" placeholder="No limit"></label>
+<output aria-live="polite"></output>
+<div><button type="submit">Analyze</button> <button type="button" id="ct-stop">Cancel</button></div>
+</form>
+</dialog>
+<script>
+(() => {
+  const dialog = document.getElementById("ct-dialog");
+  const form = document.getElementById("ct-form");
+  const note = form.querySelector("output");
+  const submit = form.querySelector("button");
+  let worker;
+  function stop() {
+    worker?.terminate();
+    worker = null;
+    submit.disabled = false;
+  }
+  document.getElementById("ct-open").onclick = () => {
+    note.textContent = "";
+    dialog.showModal();
+  };
+  document.getElementById("ct-stop").onclick = () => dialog.close();
+  dialog.addEventListener("close",stop);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const before = form.elements.before.files[0];
+    const after = form.elements.after.files[0];
+    const budget = form.elements.budget.value === "" ? null : form.elements.budget.valueAsNumber;
+    if ([before, after].some(file => file.size > 24 * 1024 * 1024)) {
+      note.textContent = "File exceeds 24 MiB. Compare these files with the CLI.";
+      return;
+    }
+    note.textContent = "Comparing both captures on this device…";
+    submit.disabled = true;
+    try {
+      const job = worker = new Worker("./worker.js");
+      job.onmessage = ({data}) => {
+        if (job !== worker) return;
+        stop();
+        if(data.error) { note.textContent = data.error; return; }
+        try {
+          window.loadComparison(JSON.parse(data.report));
+          dialog.close();
+        } catch (error) { note.textContent = error.message; }
+      };
+      job.onerror = () => {
+        if (job !== worker) return;
+        stop();
+        note.textContent = "Could not run the analyzer. Reload this page or try the CLI.";
+      };
+      job.postMessage({before,after,budget});
+    } catch (error) {
+      stop();
+      note.textContent = error.message;
+    }
+  };
+})();
+</script>

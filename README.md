@@ -1,2 +1,43 @@
-# coulombtrail
-Compare firmware current traces in the browser or CI. A Go and WebAssembly analyzer that separates changes in idle current from recurring pulses.
+# CoulombTrail
+
+**Which firmware change is costing you battery life?** Compare two current recordings from the same board. Separate changes in background current from recurring pulses, inspect the original samples, and set a limit for the next build.
+
+[**Compare two CSVs in your browser**](https://snopshot26.github.io/coulombtrail/) · [Sample recordings](https://snopshot26.github.io/coulombtrail/sample.zip) · [CLI and CSV guide](USAGE.md)
+
+[![Ten seconds recorded before and after a firmware change. Large spikes stay the same while new smaller pulses add 2 microamps.](assets/current.gif)](https://snopshot26.github.io/coulombtrail/)
+
+## The tallest spikes are a distraction
+
+The [synthetic example](demo.go) simulates a sensor that wakes every second. Its next firmware build adds a smaller event twice a second.
+
+| Contribution to mean current | Before | After | Difference |
+| --- | ---: | ---: | ---: |
+| Background | 3 µA | 3 µA | 0 µA |
+| 4 mA for 2 ms every second | 8 µA | 8 µA | 0 µA |
+| 1 mA for 1 ms every 500 ms | 0 µA | 2 µA | **+2 µA** |
+| **Total** | **11 µA** | **13 µA** | **+2 µA** |
+
+Select **P01** under **Event families** in the [analyzer](https://snopshot26.github.io/coulombtrail/). Each new pulse adds 1 µC. Twenty pulses in ten seconds account for the entire increase. A 500 ms period gives you a place to start looking in the firmware.
+
+## Bring two recordings
+
+Choose **Compare CSVs**. Use a time column and a current column with units, such as `Timestamp(ms),Current(µA)`. Keep the supply, sample rate and workload consistent. The browser runs the same Go implementation as the CLI, compiled to WebAssembly. Files stay in the tab. The browser limit is 24 MiB per file. Use the CLI for longer captures or a custom detection threshold.
+
+## Fail a build when the average rises
+
+Use Go 1.22 or newer in this checkout. The first comparison creates a standalone HTML report and JSON. The final command deliberately returns **1** because the example exceeds a 1 µA budget.
+
+```sh
+go build -o coulombtrail ./cmd/coulombtrail
+./coulombtrail demo -out demo
+./coulombtrail compare -html comparison.html -json comparison.json demo/before.csv demo/after.csv
+./coulombtrail compare -budget-ua 1 demo/before.csv demo/after.csv
+```
+
+A quality warning returns **3**, so a questionable capture never silently passes the gate. [Use exit codes in CI](USAGE.md#compare-captures) or call [Compare and CompareBytes](compare.go) from Go.
+
+## How much can the trace tell you?
+
+The analyzer integrates current over sample intervals, estimates a quiet floor and groups excess charge by pulse width. It shows a representative window per group. Similar pulses can come from different tasks. Range switching can produce apparent spikes. Repeat the measurement and correlate it with firmware events before assigning a cause.
+
+The [analysis notes](USAGE.md) explain thresholds, rejected gaps and quality warnings. To reproduce the browser build, run `sh web/build.sh` with Python 3 and Go installed. Serve `docs/` over HTTP. The [WebAssembly test](web/test-wasm.cjs) compares the live engine with native Go on the same CSV files.

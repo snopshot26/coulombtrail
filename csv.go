@@ -1,0 +1,194 @@
+package coulombtrail
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+type columns struct {
+	sep                     byte
+	count, time, current    int
+	timeScale, currentScale float64
+}
+
+func splitRecord(line []byte, sep byte) ([]string, error) {
+	r := csv.NewReader(bytes.NewReader(line))
+	r.Comma = rune(sep)
+	r.TrimLeadingSpace = true
+	return r.Read()
+}
+
+func header(line []byte) (columns, error) {
+	line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
+	for _, sep := range []byte{',', ';', '\t'} {
+		fields, err := splitRecord(line, sep)
+		if err != nil || len(fields) < 2 {
+			continue
+		}
+		c := columns{sep: sep, count: len(fields), time: -1, current: -1}
+		for i, field := range fields {
+			s := strings.Map(func(r rune) rune {
+				switch {
+				case unicode.IsSpace(r), strings.ContainsRune("_()[]", r):
+					return -1
+				case r == 'µ' || r == 'μ':
+					return 'u'
+				}
+				return r
+			}, field)
+			// SI prefixes are case sensitive. In particular MA is not mA.
+			if strings.Contains(s, "MA") || strings.HasSuffix(s, "Ms") {
+				continue
+			}
+			s = strings.ToLower(s)
+			for _, prefix := range []string{"timestamp", "time", "current"} {
+				unit, ok := strings.CutPrefix(s, prefix)
+				if !ok {
+					continue
+				}
+				if prefix == "current" {
+					scale := map[string]float64{"a": 1e6, "ma": 1e3, "ua": 1, "na": 1e-3}[unit]
+					if scale == 0 {
+						continue
+					}
+					if c.current != -1 {
+						return c, errors.New("ambiguous current columns")
+					}
+					c.current, c.currentScale = i, scale
+				} else {
+					scale := map[string]float64{"s": 1, "ms": 1e-3, "us": 1e-6, "ns": 1e-9}[unit]
+					if scale == 0 {
+						continue
+					}
+					if c.time != -1 {
+						return c, errors.New("ambiguous time columns")
+					}
+					c.time, c.timeScale = i, scale
+				}
+				break
+			}
+		}
+		if c.time >= 0 && c.current >= 0 {
+			return c, nil
+		}
+	}
+	return columns{}, errors.New("expected Time or Timestamp with s/ms/us/ns and Current with A/mA/uA/nA, e.g. Timestamp(ms),Current(µA)")
+}
+
+func (c columns) number(s string, scale float64) (float64, error) {
+	s = strings.TrimSpace(s)
+	if c.sep != ',' {
+		s = strings.ReplaceAll(s, ",", ".")
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	n *= scale
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || strings.ContainsAny(s, "_xX") {
+		return 0, fmt.Errorf("invalid numeric value %.48q", s)
+	}
+	return n, nil
+}
+
+func (c columns) parse(line []byte) (float64, float64, error) {
+	var a, b string
+	if bytes.IndexByte(line, '"') != -1 {
+		fields, err := splitRecord(line, c.sep)
+		if err != nil {
+			return 0, 0, err
+		}
+		if len(fields) != c.count {
+			return 0, 0, csv.ErrFieldCount
+		}
+		a, b = fields[c.time], fields[c.current]
+	} else {
+		// Avoid allocating an array of all digital channels for every sample.
+		for i := 0; i < c.count; i++ {
+			field, rest, more := bytes.Cut(line, []byte{c.sep})
+			if more != (i+1 < c.count) {
+				return 0, 0, csv.ErrFieldCount
+			}
+			if i == c.time {
+				a = string(field)
+			}
+			if i == c.current {
+				b = string(field)
+			}
+			line = rest
+		}
+	}
+	t, err := c.number(a, 1)
+	if err != nil {
+		return 0, 0, fmt.Errorf("time: %w", err)
+	}
+	u, err := c.number(b, c.currentScale)
+	if err != nil {
+		return 0, 0, fmt.Errorf("current: %w", err)
+	}
+	if math.Abs(u) > 1e12 {
+		return 0, 0, errors.New("current exceeds supported magnitude (1 MA)")
+	}
+	return t, u, nil
+}
+
+// scan presents elapsed seconds and microamps. Subtract the first timestamp
+// before scaling to retain precision on captures with large time offsets.
+func scan(f io.ReadSeeker, visit func(float64, float64) error) ([]byte, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	digest := sha256.New()
+	s := bufio.NewScanner(io.TeeReader(f, digest))
+	var c columns
+	var origin, prev float64
+	var row, n int
+	for s.Scan() {
+		row++
+		line := s.Bytes()
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		if c.count == 0 {
+			var err error
+			c, err = header(line)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", row, err)
+			}
+			continue
+		}
+		t, u, err := c.parse(line)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", row, err)
+		}
+		if n == 0 {
+			origin = t
+		}
+		t = (t - origin) * c.timeScale
+		if n > 0 && t <= prev {
+			return nil, fmt.Errorf("line %d: timestamps must increase strictly; check export precision", row)
+		}
+		if t > 1e9 {
+			return nil, fmt.Errorf("line %d: duration exceeds 1e9 seconds", row)
+		}
+		if err := visit(t, u); err != nil {
+			return nil, fmt.Errorf("line %d: %w", row, err)
+		}
+		n++
+		prev = t
+	}
+	if err := s.Err(); err != nil {
+		return nil, fmt.Errorf("line %d: %w", row+1, err)
+	}
+	if n < 2 {
+		return nil, errors.New("need a header and at least two samples")
+	}
+	return digest.Sum(nil), nil
+}
