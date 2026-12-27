@@ -58,6 +58,22 @@ Unpack the test pair beside the [CLI](https://github.com/snopshot26/coulombtrail
 
 The same two limits are available in the browser. Inspect the highest-charge complete interval to see where to look in the original trace. This window includes other work that ran concurrently.
 
+## Catch the one bad run in a series
+
+Unpack [three synthetic pairs](https://github.com/snopshot26/coulombtrail/releases/latest/download/repeats.zip) or generate them with `python3 tools/repeat_example.py repeats`. Run the [CLI](https://github.com/snopshot26/coulombtrail/releases/latest) from the parent directory.
+
+```sh
+./coulombtrail batch -marker D0 -budget-uc 0.5 -json series.json repeats/pairs.csv
+```
+
+| Pair | Change per operation | Verdict |
+| --- | ---: | --- |
+| 1 | −0.2 µC | Pass |
+| 2 | +0.1 µC | Pass |
+| 3 | +1.0 µC | Fail |
+
+The median increase is just 0.1 µC. The third pair exceeds the 0.5 µC limit, so the command exits 1. Open that pair in the [browser](https://snopshot26.github.io/coulombtrail/) to inspect the pulses. For your own runs, put `before,after` on the first line of the manifest and a different pair of paths on each row. Match the board and workload within each pair.
+
 ## Fail a build when the average rises
 
 With Go 1.22 or newer, run `go install github.com/snopshot26/coulombtrail/cmd/coulombtrail@main` or build from this checkout as shown below. The first comparison creates a standalone HTML report and JSON. The final command deliberately returns **1** because the example exceeds a 1 µA budget.

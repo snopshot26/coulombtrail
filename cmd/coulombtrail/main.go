@@ -17,6 +17,10 @@ import (
 const usage = `Usage:
   coulombtrail demo [-out demo]
   coulombtrail compare [-budget-ua N] [-threshold-ua N] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
+  coulombtrail batch [-budget-ua N] [-threshold-ua N] [-marker D0 [-budget-uc N]] [-json path|-] pairs.csv
+
+Batch expects a before,after header and at least two distinct pairs.
+Paths are relative to the manifest. Every pair must meet the limits.
 
 Use -marker with the name of an active-high 0/1 column in both captures.
 -budget-ua limits the increase in whole-trace mean current (µA).
@@ -74,7 +78,7 @@ func run(args []string, out io.Writer) (int, error) {
 			fmt.Fprintln(out, path)
 		}
 		return 0, nil
-	case "compare":
+	case "compare", "batch":
 		return compare(flags, args[1:], out)
 	default:
 		return 2, errors.New(usage)
@@ -91,27 +95,40 @@ func splitReportPath(path string) (dir, name string) {
 	return dir, name
 }
 
+// A new report's identity is its parent directory and missing filename.
+func reportTarget(path string) (os.FileInfo, string, error) {
+	info, err := os.Stat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("output %q is not a regular file", path)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return info, "", err
+	}
+	// A dangling symlink could point at another, still missing report.
+	if _, err := os.Lstat(path); err == nil {
+		return nil, "", fmt.Errorf("output %q has an unresolved target", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, "", err
+	}
+	dir, name := splitReportPath(path)
+	info, err = os.Stat(dir)
+	return info, name, err
+}
+
 func checkPaths(paths []string) error {
-	// Existing files can alias via hard links or symlinks. For new reports
-	// compare the parent directory identity and the missing filename.
 	type entry struct {
 		info os.FileInfo
 		name string
 	}
 	var seen []entry
 	for i, path := range paths {
-		info, err := os.Stat(path)
+		var info os.FileInfo
 		var name string
-		if i >= 2 && errors.Is(err, os.ErrNotExist) {
-			// A dangling symlink could point at the other, still missing report.
-			if _, linkErr := os.Lstat(path); linkErr == nil {
-				return fmt.Errorf("output %q has an unresolved target", path)
-			} else if !errors.Is(linkErr, os.ErrNotExist) {
-				return linkErr
-			}
-			var dir string
-			dir, name = splitReportPath(path)
-			info, err = os.Stat(dir)
+		var err error
+		if i < 2 {
+			info, err = os.Stat(path)
+		} else {
+			info, name, err = reportTarget(path)
 		}
 		if err != nil {
 			return err
@@ -157,7 +174,12 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		opts.Marker = name
 		return nil
 	})
-	html := flags.String("html", "", "HTML report path")
+	var html string
+	nargs := 1
+	if flags.Name() == "compare" {
+		flags.StringVar(&html, "html", "", "HTML report path")
+		nargs = 2
+	}
 	js := flags.String("json", "", "JSON report path or -")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -166,7 +188,7 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		}
 		return 2, err
 	}
-	if flags.NArg() != 2 {
+	if flags.NArg() != nargs {
 		return 2, errors.New(usage)
 	}
 	flags.Visit(func(f *flag.Flag) {
@@ -179,9 +201,12 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 			opts.ThresholdUA = threshold
 		}
 	})
+	if flags.Name() == "batch" {
+		return batch(flags.Arg(0), opts, *js, out)
+	}
 	paths := append([]string{}, flags.Args()...)
-	if *html != "" {
-		paths = append(paths, *html)
+	if html != "" {
+		paths = append(paths, html)
 	}
 	if *js != "" && *js != "-" {
 		paths = append(paths, *js)
@@ -193,8 +218,8 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if *html != "" {
-		if err := save(*html, func(w io.Writer) error { return trail.WriteHTML(w, r) }); err != nil {
+	if html != "" {
+		if err := save(html, func(w io.Writer) error { return trail.WriteHTML(w, r) }); err != nil {
 			return 2, err
 		}
 	}
@@ -228,7 +253,11 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 			fmt.Fprintln(out, "Review:", s)
 		}
 	}
-	switch r.Status {
+	return verdict(r.Status)
+}
+
+func verdict(status string) (int, error) {
+	switch status {
 	case "fail":
 		return 1, nil
 	case "review":

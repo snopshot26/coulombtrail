@@ -11,7 +11,7 @@ go build -o coulombtrail ./cmd/coulombtrail
 
 The last command deliberately exits 1. Both synthetic captures have 10 s at 10 kHz, a 3 µA floor and a 4 mA excess for 2 ms every second. The second adds 1 mA for 1 ms every 500 ms. The 20 new pulses add 20 µC in 10 s. The mean rises from 11 to 13 µA, equivalent to an extra 7,200 µC per hour **if the workload repeats**.
 
-The demo command refuses to overwrite existing captures. Report files replace previous outputs on successful writes. Use distinct paths in existing directories. Reports include source basenames and raw samples.
+The demo command refuses to overwrite existing captures. Report files replace previous outputs on successful writes. Use distinct paths in existing directories. Single-pair reports include source basenames and raw samples.
 
 ## Compare captures
 
@@ -31,6 +31,30 @@ Put flags before paths. The optional absolute threshold in µA must exceed both 
 | 3 | review | Quality warnings override the verdict. Inspect warnings and repeat the measurement |
 
 Use `-json -` for JSON alone on stdout. Requested reports are written even on exit 1 or 3.
+
+## Compare repeated runs
+
+Use `batch` to check whether a firmware change stays within budget across independent runs. Record fresh captures under matching conditions. Pair the two builds within each run before inspecting the measurements. For example, save this manifest as `runs/pairs.csv`.
+
+```csv
+before,after
+01/old.csv,01/new.csv
+02/old.csv,02/new.csv
+03/old.csv,03/new.csv
+```
+
+```sh
+./coulombtrail batch -budget-ua 0.5 runs/pairs.csv
+./coulombtrail batch -marker D0 -budget-uc 1 -budget-ua 0.5 -json batch.json runs/pairs.csv
+```
+
+Use the exact two-column header shown and at least two pairs. Relative capture paths start at the manifest directory. Quote paths containing commas. Each capture must be a distinct regular file. Duplicate paths, symlinks or hard links to another input, and output paths that alias an input are rejected. Copies of the same data cannot be detected by file identity. Use genuine repeats.
+
+The same `compare` flags for budgets, marker and threshold apply to every pair. Each pair must pass every supplied limit. Even if the median improves, one violation gives exit 1. A warning in any pair takes precedence and gives exit 3. A missing or invalid input anywhere gives exit 2 without printing a partial verdict or replacing an existing report.
+
+The summary gives the minimum, median and maximum of the **signed after-minus-before differences**. Each pair has equal weight regardless of duration or operation count. For an even count the median averages the middle two values. If either side of any pair lacks a complete operation, its charge delta and the whole batch's charge summary are unavailable. Other pairs retain their measurements. These ranges describe the observed repeats. They give no confidence interval and cannot establish that conditions matched across runs.
+
+Use `-json -` for JSON alone or `-json path` to save JSON alongside the text output. Batch schema 1 includes `status`, `pair_count`, `budget_ua`, `threshold_ua`, `delta_ua` with `min`, `median` and `max`, and `pairs` in manifest order. Each pair gives the paths as entered, status, warnings, before and after means and delta. With a marker, `marker.delta_mean_charge_uc` holds the summary at the root and a number per pair, or `null` when unavailable. The root marker includes the column and charge budget. Each pair's marker includes complete counts and mean charges. The CLI processes pairs sequentially and keeps compact summaries and file identities. Run `compare` separately for pulse details, raw windows or HTML.
 
 ## Measure charge per operation
 
@@ -83,11 +107,11 @@ Pulses span consecutive intervals strictly above threshold. Automatic detection 
 
 Events join the first group with mean width within 15% of the larger width. For three or more events a period is reported if at least 80% of sampled start-to-start intervals agree with the median within 10%. At most 1,024 intervals per group are sampled. Groups across traces are matched greedily by closest compatible width and period using the same tolerances. Unknown periods only match other unknown periods. A changed rhythm can appear as removed and added groups.
 
-This assumes mostly quiet time. High duty can bias the floor and hide pulses. Overlapping events merge. Equal-width tasks may mix. Small pulses can remain in background. A group describes timing and cannot identify a task or distinguish regulator activity from a range change. Check GPIO markers or another instrument. The gate tests one pair without estimating run-to-run uncertainty or battery life.
+This assumes mostly quiet time. High duty can bias the floor and hide pulses. Overlapping events merge. Equal-width tasks may mix. Small pulses can remain in background. A group describes timing and cannot identify a task or distinguish regulator activity from a range change. Check GPIO markers or another instrument. Each gate tests one pair. Neither command estimates battery life.
 
 ## Report schema and Go API
 
-Schema 1 uses units in field names. Times are relative to each capture's first observation.
+The single-pair report uses schema 1 with units in field names. Times are relative to each capture's first observation.
 
 - Root fields are `schema`, `status`, nullable `budget_ua`, `delta_ua`, `extra_uc_per_hour`, `warnings`, `before`, `after` and `groups`.
 - With `Options{Marker: "D0"}` or `-marker D0`, the additional root field `marker` contains `column`, nullable `budget_uc`, `before`, `after` and `delta_mean_charge_uc` (after minus before). It is omitted by default.
