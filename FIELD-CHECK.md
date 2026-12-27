@@ -37,4 +37,6 @@ The reference sums integer nanoamps separately inside and outside those windows.
 | 40.csv | 42 | 135.45307641 µC | 3.22507325 µC |
 | 120.csv | 38 | 181.92606812 µC | 4.78752811 µC |
 
+The checker also verifies the start, end and gross charge of each file’s highest-charge marked window. The first recording peaks at 18.55688378 µC from 24.100 to 24.125 s. The second peaks at 30.25543560 µC from 29.100 to 29.125 s.
+
 The verdict remains **review**. A test with a physical GPIO trace is still needed to check alignment between the firmware and the current samples.

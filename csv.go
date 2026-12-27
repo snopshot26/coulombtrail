@@ -169,16 +169,17 @@ func (c columns) parse(line []byte) (float64, float64, bool, error) {
 	return t, u, bit == "1", nil
 }
 
-// scan presents elapsed seconds and microamps. Subtract the first timestamp
-// before scaling to retain precision on captures with large time offsets.
-func scan(f io.ReadSeeker, marker string, visit func(float64, float64, bool) error) ([]byte, error) {
+// scan presents elapsed seconds, microamps, preceding interval in seconds and marker level.
+// Subtract raw timestamps before scaling so equal ticks have equal weights
+// even late in the recording.
+func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, bool) error) ([]byte, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
 	digest := sha256.New()
 	s := bufio.NewScanner(io.TeeReader(f, digest))
 	var c columns
-	var origin, prev float64
+	var origin, prev, prevRaw float64
 	var row, n int
 	for s.Scan() {
 		row++
@@ -199,8 +200,10 @@ func scan(f io.ReadSeeker, marker string, visit func(float64, float64, bool) err
 			return nil, fmt.Errorf("line %d: %w", row, err)
 		}
 		if n == 0 {
-			origin = t
+			origin, prevRaw = t, t
 		}
+		interval := (t - prevRaw) * c.timeScale
+		prevRaw = t
 		t = (t - origin) * c.timeScale
 		if n > 0 && t <= prev {
 			return nil, fmt.Errorf("line %d: timestamps must increase strictly; check export precision", row)
@@ -208,7 +211,7 @@ func scan(f io.ReadSeeker, marker string, visit func(float64, float64, bool) err
 		if t > 1e9 {
 			return nil, fmt.Errorf("line %d: duration exceeds 1e9 seconds", row)
 		}
-		if err := visit(t, u, high); err != nil {
+		if err := visit(t, u, interval, high); err != nil {
 			return nil, fmt.Errorf("line %d: %w", row, err)
 		}
 		n++

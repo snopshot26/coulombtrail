@@ -20,6 +20,7 @@ def mark(path, output, rows, digest):
             raise ValueError(f"Unexpected source: {path}")
     count = (rows - 1 - OFFSET - WIDTH) // RATE + 1
     active_na = rest_na = 0
+    windows = [0] * count
     with path.open("rb") as src, output.open("xb") as dst:
         dst.write(src.readline().rstrip() + b",D0\n")
         for index, line in enumerate(src):
@@ -35,10 +36,14 @@ def mark(path, output, rows, digest):
             na = int(current.replace(b".", b""))
             if high:
                 active_na += na
+                windows[index // RATE] += na
             else:
                 rest_na += na
     charge = active_na / (RATE * 1000)
+    start = windows.index(max(windows)) + OFFSET / RATE
     return dict(complete_count=count, incomplete_count=0,
+                max_operation=dict(start_s=start, end_s=start + WIDTH / RATE,
+                                   charge_uc=max(windows) / (RATE * 1000)),
                 active_charge_uc=charge, rest_charge_uc=rest_na / (RATE * 1000),
                 active_duration_s=count * WIDTH / RATE,
                 rest_duration_s=(rows - 1 - count * WIDTH) / RATE,
@@ -67,6 +72,10 @@ def main():
     if report["status"] != "review" or marker["column"] != "D0":
         raise ValueError("Unexpected verdict or marker")
     for side, values in expected.items():
+        for field, reference in values.pop("max_operation").items():
+            value = marker[side]["max_operation"][field]
+            if not math.isclose(value, reference, abs_tol=1e-8, rel_tol=0):
+                raise ValueError(f"{side}.max_operation.{field}: {value} vs {reference}")
         for field, reference in values.items():
             value = marker[side][field]
             if not math.isclose(value, reference, abs_tol=1e-8, rel_tol=0):

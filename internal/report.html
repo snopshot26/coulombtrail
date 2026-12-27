@@ -29,7 +29,8 @@ h2{font-size:17px;font-weight:620;letter-spacing:-.3px}
 .intro{margin:26px 0 14px}
 p,small,.muted,summary{color:var(--muted)}
 small{font-size:12px}
-.status,.label,.tag{font:600 11px/1.5 var(--mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+.status,.label,.tag{font:600 11px/1.5 var(--mono);letter-spacing:1px;color:var(--muted)}
+.status{overflow-wrap:anywhere}
 .status,.tag{border:1px solid var(--line);padding:4px 9px;border-radius:4px}
 .tag{color:var(--mint);border-color:#36594f}
 .status[data-state=fail],#error{color:#ff9d93}
@@ -113,14 +114,14 @@ footer{padding:4px 0 28px}
 <section class="panel" id="marker" hidden>
 <div class="pad row"><h2>Marked operations · <span id="markerColumn"></span></h2><strong id="markerDelta"></strong></div>
 <div class="split">
-<table aria-label="Complete operation averages and counts">
+<table aria-label="Complete operation averages, counts and maximum charge">
 <thead><tr><th>Operations</th><th class="before">Before</th><th class="after">After</th></tr></thead>
 <tbody id="operations"></tbody></table>
 <table aria-label="Charge and duration by marker level">
 <thead><tr><th>Trace</th><th>Charge</th><th>Time</th><th>Mean current</th></tr></thead>
 <tbody id="levels"></tbody></table>
 </div>
-<p class="pad">Averages per operation use only complete low–high–low cycles. Active and rest totals include every measured interval, including clipped cycles and background current. A dash means there was no measurement.</p>
+<p class="pad">Mean and highest charge use complete low–high–low cycles. Times for the highest charge are measured from the start of each trace. Active and rest totals include every measured interval, including clipped cycles and background current. A dash means there was no measurement.</p>
 </section>
 <div class="split">
 <section class="panel">
@@ -165,11 +166,18 @@ function validate(r){
  !(r.budget_ua===null||finite(r.budget_ua))||!Array.isArray(r.groups??[])||!Array.isArray(r.warnings??[]))return false;
  if(r.marker!=null){
   const m=r.marker;
+  if(m.budget_uc!=null&&!finite(m.budget_uc))return false;
+  const validMax=(s,duration)=>{
+   if(s.max_operation===undefined)return true; // Earlier schema 1 reports
+   if(!s.complete_count)return s.max_operation===null;
+   const op=s.max_operation;
+   return nums(op,['start_s','end_s','charge_uc'])&&op.start_s>0&&op.end_s>op.start_s&&op.end_s<=duration;
+  };
   const validStats=s=>nums(s,['active_charge_uc','active_duration_s','rest_charge_uc','rest_duration_s'])&&
    ['complete_count','incomplete_count'].every(k=>Number.isSafeInteger(s[k])&&s[k]>=0)&&
    (s.complete_count?nums(s,['mean_charge_uc','mean_duration_s']):s.mean_charge_uc===null&&s.mean_duration_s===null)&&
    ['active','rest'].every(k=>s[k+'_duration_s']>0?finite(s[k+'_mean_ua']):s[k+'_duration_s']===0&&s[k+'_mean_ua']===null);
-  if(typeof m.column!=='string'||!m.column.trim()||!sides.every(k=>validStats(m[k])))return false;
+  if(typeof m.column!=='string'||!m.column.trim()||!sides.every(k=>validStats(m[k])&&validMax(m[k],r[k]?.duration_s)))return false;
   const comparable=m.before.complete_count>0&&m.after.complete_count>0;
   if(comparable ? !finite(m.delta_mean_charge_uc) : m.delta_mean_charge_uc!==null)return false;
  }
@@ -183,6 +191,14 @@ function validate(r){
   return w==null||nums(w,['start_s','end_s','charge_uc'])&&samples(w.samples??[],2);
  }));
 }
+// Keep differences visible when rounding would hide a budget overrun.
+function decisionFormat(delta,limit,format){
+ if(delta!=null&&limit!=null&&delta-limit>1e-9&&format(delta)===format(limit)){
+  return n=>(n>0?'+':'')+String(n);
+ }
+ return format;
+}
+const budgetState=(delta,limit)=>delta==null?'Unavailable':delta-limit>1e-9?'Over':'Within';
 function showMarker(m){
  el('marker').hidden=!m;
  el('operations').replaceChildren();
@@ -190,7 +206,8 @@ function showMarker(m){
  if(!m)return;
  set('markerColumn',m.column);
  const delta=m.delta_mean_charge_uc;
- set('markerDelta',delta==null?'No per-operation comparison':(delta>0?'+':'')+fmt(delta)+' µC / operation');
+ const formatCharge=decisionFormat(delta,m.budget_uc,signed);
+ set('markerDelta',delta==null?'No per-operation comparison':formatCharge(delta)+' µC / operation');
  const duration=s=>s>=1?fmt(s)+' s':width(s*1e6);
  const traces=[m.before,m.after];
  for(const [label,key,format] of [
@@ -200,6 +217,12 @@ function showMarker(m){
   ['Incomplete','incomplete_count',n=>n.toLocaleString('en-US')]
  ]){
   row('operations',[label,...traces.map(s=>s[key]==null?'—':format(s[key]))]);
+ }
+ if(traces.some(s=>s.max_operation!==undefined)){
+  const peaks=traces.map(s=>s.max_operation);
+  row('operations',['Highest charge',...peaks.map(p=>p?fmt(p.charge_uc)+' µC':'—')]);
+  const elapsed=t=>String(Number(t.toPrecision(12)));
+  row('operations',['Start → end (s)',...peaks.map(p=>p?elapsed(p.start_s)+' → '+elapsed(p.end_s):'—')]);
  }
  traces.forEach((s,i)=>{
   for(const level of ['active','rest']){
@@ -220,9 +243,14 @@ function load(r){
  el('error').hidden=true;el('export').disabled=false;
  el('view').hidden=false;el('reset').hidden=!initial||r===initial;
  el('gate').dataset.state=r.status;
- const precise = r.status==='fail' && signed(r.budget_ua)===signed(r.delta_ua);
- const decision = n => precise ? (n>0?'+':'')+String(n) : signed(n);
- set('gate',r.status+' · '+(r.budget_ua===null?'No budget':'Budget '+decision(r.budget_ua)+' µA'));
+ const decision=decisionFormat(r.delta_ua,r.budget_ua,signed);
+ const limits=[];
+ if(r.budget_ua!=null)limits.push(budgetState(r.delta_ua,r.budget_ua)+' budget '+decision(r.budget_ua)+' µA');
+ if(r.marker?.budget_uc!=null){
+  const m=r.marker,format=decisionFormat(m.delta_mean_charge_uc,m.budget_uc,signed);
+  limits.push(budgetState(m.delta_mean_charge_uc,m.budget_uc)+' budget '+format(m.budget_uc)+' µC / operation');
+ }
+ set('gate',r.status+' · '+(limits.length?limits.join(' · '):'No budget'));
  set('change',decision(r.delta_ua)+' µA');set('charge',signed(r.extra_uc_per_hour)+' µC');
  set('bm',fmt(b.mean_ua)+' µA');set('am',fmt(a.mean_ua)+' µA');
  set('bn',b.name);set('an',a.name);el('bn').title=b.name;el('an').title=a.name;

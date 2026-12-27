@@ -2,10 +2,12 @@
 // All timestamps in reports are relative to the start of each recording.
 package coulombtrail
 
-// Options controls event detection and the optional mean current gate.
+// Options controls event detection and optional limits on mean increases.
 // A nil threshold selects a separate robust threshold per trace.
 type Options struct {
-	BudgetUA    *float64
+	BudgetUA *float64
+	// BudgetUC limits the mean charge increase per operation and requires Marker.
+	BudgetUC    *float64
 	ThresholdUA *float64
 	// Marker names an optional active-high 0/1 column shared by both traces.
 	Marker string

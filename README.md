@@ -40,6 +40,24 @@ Here the count and duration stayed flat. All 20 µC of additional charge fell in
 
 Choose **Compare CSVs**. Use a time column and a current column with units, such as `Timestamp(ms),Current(µA)`. Keep the supply, sample rate and workload consistent. The browser runs the same Go implementation as the CLI, compiled to WebAssembly. Files stay in the tab. A worker reads each file twice in 512 KiB chunks, so a long recording can stay on disk. Use the CLI for a custom detection threshold or automation.
 
+## Catch a regression hidden by the average
+
+In this [synthetic test pair](https://github.com/snopshot26/coulombtrail/releases/latest/download/same-mean.zip), a device draws **13 µA in both builds**. The second build does half as many operations. Each one now costs an extra 1 µC.
+
+| One second of activity | Before | After |
+| --- | ---: | ---: |
+| D0 operations | 10 | 5 |
+| Mean charge per operation | 1.006 µC | 2.006 µC |
+| Mean current | 13 µA | 13 µA |
+
+Unpack the test pair beside the [CLI](https://github.com/snopshot26/coulombtrail/releases/latest). This comparison intentionally exits 1. The current limit passes and the charge increase exceeds the 0.5 µC allowance.
+
+```sh
+./coulombtrail compare -marker D0 -budget-ua 0 -budget-uc 0.5 -html audit.html before.csv after.csv
+```
+
+The same two limits are available in the browser. Inspect the highest-charge complete interval to see where to look in the original trace. This window includes other work that ran concurrently.
+
 ## Fail a build when the average rises
 
 With Go 1.22 or newer, run `go install github.com/snopshot26/coulombtrail/cmd/coulombtrail@main` or build from this checkout as shown below. The first comparison creates a standalone HTML report and JSON. The final command deliberately returns **1** because the example exceeds a 1 µA budget.

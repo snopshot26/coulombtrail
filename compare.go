@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// BudgetTolerance is the absolute allowance for rounding in either budget's units.
+const BudgetTolerance = 1e-9
+
 // Compare reads each seekable CSV twice and produces a bounded-size report.
 // Incomplete or malformed captures return an error instead of a budget verdict.
 func Compare(before, after string, options Options) (*Report, error) {
@@ -34,7 +37,7 @@ func CompareBytes(before, after []byte, opts Options) (*Report, error) {
 // CompareStreams reads each input twice from the beginning. Supply display names
 // separately so reports can identify files without needing filesystem access.
 func CompareStreams(left, right io.ReadSeeker, before, after string, options Options) (*Report, error) {
-	for _, v := range []*float64{options.BudgetUA, options.ThresholdUA} {
+	for _, v := range []*float64{options.BudgetUA, options.BudgetUC, options.ThresholdUA} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 			return nil, fmt.Errorf("options must be finite")
 		}
@@ -44,6 +47,9 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 		if options.Marker == "" {
 			return nil, fmt.Errorf("marker column name cannot be blank")
 		}
+	}
+	if options.BudgetUC != nil && options.Marker == "" {
+		return nil, fmt.Errorf("-budget-uc requires -marker")
 	}
 	a, err := analyze(left, before, options)
 	if err != nil {
@@ -55,12 +61,29 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	}
 	r := &Report{Schema: 1, Status: "compared", Before: a.Trace, After: b.Trace, DeltaUA: b.MeanUA - a.MeanUA, Warnings: []string{}, Groups: []Group{}}
 	r.ExtraUCPerHour = r.DeltaUA * 3600
+	applyBudget := func(limit, delta *float64) *float64 {
+		if limit == nil {
+			return nil
+		}
+		value := *limit
+		if delta == nil {
+			// Missing complete operations always generate a review warning.
+			r.Status = "review"
+		} else if *delta-value > BudgetTolerance {
+			r.Status = "fail"
+		} else if r.Status == "compared" {
+			r.Status = "pass"
+		}
+		return &value
+	}
+	r.BudgetUA = applyBudget(options.BudgetUA, &r.DeltaUA)
 	if options.Marker != "" {
 		m := &MarkerComparison{Column: options.Marker, Before: a.marker, After: b.marker}
 		if m.Before.MeanChargeUC != nil && m.After.MeanChargeUC != nil {
 			delta := *m.After.MeanChargeUC - *m.Before.MeanChargeUC
 			m.DeltaMeanChargeUC = &delta
 		}
+		m.BudgetUC = applyBudget(options.BudgetUC, m.DeltaMeanChargeUC)
 		r.Marker = m
 	}
 	for _, msg := range a.warnings {
@@ -111,14 +134,6 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	sort.SliceStable(r.Groups, func(i, j int) bool { return math.Abs(r.Groups[i].DeltaUA) > math.Abs(r.Groups[j].DeltaUA) })
 	for i := range r.Groups {
 		r.Groups[i].ID = fmt.Sprintf("P%02d", i+1)
-	}
-	if options.BudgetUA != nil {
-		limit := *options.BudgetUA
-		r.BudgetUA = &limit
-		r.Status = "pass"
-		if r.DeltaUA-limit > 1e-9 {
-			r.Status = "fail"
-		}
 	}
 	if len(r.Warnings) > 0 {
 		r.Status = "review"

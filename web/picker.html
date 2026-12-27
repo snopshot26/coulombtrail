@@ -24,6 +24,8 @@
 <label>Operation marker column (optional)
 <input name="marker" type="text" spellcheck="false" autocapitalize="off" placeholder="D0" aria-describedby="ct-marker-help">
 <small id="ct-marker-help">Use the exact header from both files. 1 marks active time and 0 marks rest. Try D0 with the sample pair.</small></label>
+<label>Allowed increase in mean charge per operation (µC, optional)
+<input name="budgetUC" type="number" step="any" placeholder="Requires a marker column"></label>
 <output aria-live="polite"></output>
 <div><button type="submit">Analyze</button> <button type="button" id="ct-stop">Cancel</button></div>
 </form>
@@ -50,7 +52,15 @@
     event.preventDefault();
     const before = form.elements.before.files[0];
     const after = form.elements.after.files[0];
-    const budget = form.elements.budget.value === "" ? null : form.elements.budget.valueAsNumber;
+    const limit = input => input.value === "" ? null : input.valueAsNumber;
+    const budget = limit(form.elements.budget);
+    const budgetUC = limit(form.elements.budgetUC);
+    const marker = form.elements.marker.value.trim();
+    if (budgetUC !== null && !marker) {
+      note.textContent = "Enter a marker column to limit charge per operation.";
+      form.elements.marker.focus();
+      return;
+    }
     note.textContent = "Comparing both captures on this device…";
     submit.disabled = true;
     try {
@@ -64,7 +74,16 @@
         stop();
         if(data.error) { note.textContent = data.error; return; }
         try {
-          window.loadComparison(JSON.parse(data.report));
+          const report = JSON.parse(data.report);
+          // A cached worker or WebAssembly module may have ignored newer options.
+          const markerMatches = marker
+            ? report?.marker?.column === marker && report.marker.budget_uc === budgetUC
+            : report?.marker === undefined;
+          if (!markerMatches || report?.budget_ua !== budget) {
+            note.textContent = "The analyzer returned different marker or budget settings. Reload this page and try again.";
+            return;
+          }
+          window.loadComparison(report);
           dialog.close();
         } catch (error) { note.textContent = error.message; }
       };
@@ -73,7 +92,7 @@
         stop();
         note.textContent = "Could not run the analyzer. Reload this page or try the CLI.";
       };
-      job.postMessage({before,after,budget,marker:form.elements.marker.value.trim()});
+      job.postMessage({before,after,budget,marker,budgetUC});
     } catch (error) {
       stop();
       note.textContent = error.message;

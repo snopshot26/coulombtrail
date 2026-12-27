@@ -11,9 +11,10 @@ async function checkPicker(samples) {
     name: i ? 'after.csv' : 'before.csv', size: bytes.length,
     slice: (start, end) => bytes.slice(start, end)
   }));
+  const note = {};
   const form = {
-    querySelector: () => ({}),
-    elements: {before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, marker:{value:' D0 '}}
+    querySelector: selector => selector === 'output' ? note : {},
+    elements: {before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, budgetUC:{value:''}, marker:{value:' D0 '}}
   };
   const dialog = {addEventListener(){}, close(){}};
   const document = {getElementById: id => ({'ct-form':form, 'ct-dialog':dialog})[id] || {}};
@@ -35,6 +36,48 @@ async function checkPicker(samples) {
   form.onsubmit({preventDefault(){}});
   await job;
   assert.deepEqual(result, require('../docs/example.json'));
+  form.elements.budgetUC = {value:'0',valueAsNumber:0};
+  form.elements.budget = {value:'3',valueAsNumber:3};
+  form.onsubmit({preventDefault(){}});
+  await job;
+  assert.equal(result.status,'fail');
+  assert.equal(result.marker.budget_uc,0);
+  assert.equal(result.budget_ua,3);
+  // Older workers can report success without applying requested options.
+  const valid = result;
+  let reply;
+  class CachedWorker {
+    terminate() {}
+    postMessage() { this.onmessage({data:{report:JSON.stringify(reply)}}); }
+  }
+  start(document, {loadComparison(report){result = report;}}, CachedWorker);
+  for (reply of [
+    {...valid, status:'pass', marker:undefined},
+    {...valid, marker:{...valid.marker,column:'D1'}},
+    {...valid, budget_ua:null},
+    {...valid, budget_ua:4},
+    {...valid, marker:{...valid.marker,budget_uc:undefined}},
+    {...valid, marker:{...valid.marker,budget_uc:null}},
+    {...valid, marker:{...valid.marker,budget_uc:1}},
+  ]) {
+    result = undefined;
+    form.onsubmit({preventDefault(){}});
+    assert.equal(result,undefined);
+    assert.match(note.textContent,/Reload/);
+  }
+  let focused=false;
+  form.elements.marker = {value:'  ',focus(){focused=true;}};
+  form.onsubmit({preventDefault(){}});
+  assert.ok(focused);
+  form.elements.budgetUC = {value:''};
+  reply = valid;
+  form.onsubmit({preventDefault(){}});
+  assert.equal(result,undefined);
+  assert.match(note.textContent,/Reload/);
+  reply = {...valid, status:'pass'};
+  delete reply.marker;
+  form.onsubmit({preventDefault(){}});
+  assert.deepEqual(result,reply);
 }
 
 async function check() {
@@ -54,6 +97,7 @@ async function check() {
   assert.deepEqual(analyze(null, ['before.csv','after.csv'], 'D0'), require('../docs/example.json'));
   assert.equal(reads.filter(([,offset]) => offset === 0).length, 4);
   assert.ok(reads.some(([,offset]) => offset > 0));
+  assert.match(globalThis.compareCaptures(...sources(['a','b']),null,'',0).error,/requires -marker/);
   const gated = analyze(1, ['old.csv','new.csv']);
   assert.equal(gated.status, 'fail');
   assert.ok(!('marker' in gated));
