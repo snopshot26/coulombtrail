@@ -32,6 +32,24 @@ Put flags before paths. The optional absolute threshold in µA must exceed both 
 
 Use `-json -` for JSON alone on stdout. Requested reports are written even on exit 1 or 3.
 
+## Compare Joulescope files
+
+Use two **completed JLS v2 files**. This optional Python 3.11+ adapter invokes the native CLI. Run from the repository root with a built CLI or unpack [joulescope-tools.zip](https://github.com/snopshot26/coulombtrail/releases/latest/download/joulescope-tools.zip) beside the CLI. The archive contains two synthetic JLS examples built with the official writer.
+
+```sh
+python3 -m pip install pyjls==0.19.4
+python3 tools/jls_compare.py --cli ./coulombtrail before.jls after.jls
+python3 tools/jls_compare.py --cli ./coulombtrail --marker-id 2 --expect-operations 100 --budget-uc 0.5 --json before.jls after.jls
+```
+
+The second example returns 1 because the synthetic pulses add 1 µC per operation. The adapter accepts a single fixed-rate float32 or float64 channel with units `A`. Use `--current-id` if there are multiple candidates. Channel IDs must agree between files when specified. The optional digital marker must be a U1 stream from the same source with the same sample rate, start offset and length as current. The CSV column is labelled D0 regardless of its source ID.
+
+Use known continuous digital recordings. **Missing digital samples may appear as zeros** in the file. If your workload has a known count, use `--expect-operations N` to check it on each side. This checks the count and both boundaries. A gap that preserves the count can still bias charge. Verify the original marker independently.
+
+Each file is copied into temporary storage before opening it with [pyjls](https://github.com/jetperch/jls). Reads use 65,536-sample blocks. A change to the copy during recovery, non-finite current or a failed count check stops comparison with exit 2. Reserve disk space for both temporary CSVs and one JLS copy. Time is relative to the first current sample. UTC alignment, live acquisition and other instrument formats are outside this adapter. The original files stay untouched.
+
+Run `python3 tools/test_jls_compare.py` with the CLI in the current directory to exercise synthetic JLS round trips, offset mismatches, missing samples and truncation.
+
 ## Compare repeated runs
 
 Use `batch` to check whether a firmware change stays within budget across independent runs. Record fresh captures under matching conditions. Pair the two builds within each run before inspecting the measurements. For example, save this manifest as `runs/pairs.csv`.
@@ -52,9 +70,25 @@ Use the exact two-column header shown and at least two pairs. Relative capture p
 
 The same `compare` flags for budgets, marker and threshold apply to every pair. Each pair must pass every supplied limit. Even if the median improves, one violation gives exit 1. A warning in any pair takes precedence and gives exit 3. A missing or invalid input anywhere gives exit 2 without printing a partial verdict or replacing an existing report.
 
-The summary gives the minimum, median and maximum of the **signed after-minus-before differences**. Each pair has equal weight regardless of duration or operation count. For an even count the median averages the middle two values. If either side of any pair lacks a complete operation, its charge delta and the whole batch's charge summary are unavailable. Other pairs retain their measurements. These ranges describe the observed repeats. They give no confidence interval and cannot establish that conditions matched across runs.
+The summary gives the minimum, median and maximum of the **signed after-minus-before differences**. Each pair has equal weight regardless of duration or operation count. For an even count the median averages the middle two values. If either side of any pair lacks a complete operation, its charge delta and the whole batch's charge summary are unavailable. Other pairs retain their measurements. The range describes only the observed repeats.
 
 Use `-json -` for JSON alone or `-json path` to save JSON alongside the text output. Batch schema 1 includes `status`, `pair_count`, `budget_ua`, `threshold_ua`, `delta_ua` with `min`, `median` and `max`, and `pairs` in manifest order. Each pair gives the paths as entered, status, warnings, before and after means and delta. With a marker, `marker.delta_mean_charge_uc` holds the summary at the root and a number per pair, or `null` when unavailable. The root marker includes the column and charge budget. Each pair's marker includes complete counts and mean charges. The CLI processes pairs sequentially and keeps compact summaries and file identities. Run `compare` separately for pulse details, raw windows or HTML.
+
+### Estimate uncertainty across runs
+
+With **at least 10 independent pairs** from the same measurement process, add `-bootstrap N` for a descriptive 95% paired percentile bootstrap interval around the mean change. Extend the three-row example with fresh runs first. For example, with 20 matched pairs use
+
+```sh
+./coulombtrail batch -bootstrap 10000 -marker D0 -budget-ua 0.5 -json repeats.json runs/pairs.csv
+```
+
+For each of the N resamples, draw as many rows as the manifest contains, uniformly with replacement. Average their signed current changes. With a marker, use the same rows to average the changes in mean charge per complete operation. Each row counts equally, even if one capture has many more operations. The point estimate uses every original row once. Each interval uses the 2.5th and 97.5th percentiles of the sorted resampled means, interpolating linearly at zero-based position `(N - 1) × p` for `p = 0.025` and `0.975`. The CLI uses Go's `math/rand.New(rand.NewSource(1))` and `Intn(pair_count)` in manifest order. Keep that order fixed to reproduce the simulation.
+
+Choose an integer from 1,000 through 100,000, with `N × pair_count` at most 10,000,000. Invalid requests, including too few pairs, give exit 2. Any review warning withholds **both** intervals and preserves all pair details. The intervals never change which pairs pass or fail.
+
+With this option, JSON adds `bootstrap` with `method`, `confidence`, `resamples` and `seed`. Its `delta_ua` and optional `delta_mean_charge_uc` each give `mean`, `lower`, `upper` and `degenerate`. When withheld, these fields are omitted and `bootstrap.unavailable_reason` explains why.
+
+Equal endpoints are flagged as degenerate. They do not imply certainty. Coverage can be poor with few pairs or skewed changes. More resamples reduce simulation noise but cannot fix correlated runs, drift, mismatched conditions or instrument bias. These intervals describe uncertainty in the mean across runs. They cannot predict the next run or certify a budget.
 
 ## Measure charge per operation
 

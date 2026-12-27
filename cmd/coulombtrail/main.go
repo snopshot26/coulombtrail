@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	trail "github.com/snopshot26/coulombtrail"
 )
@@ -17,10 +18,12 @@ import (
 const usage = `Usage:
   coulombtrail demo [-out demo]
   coulombtrail compare [-budget-ua N] [-threshold-ua N] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
-  coulombtrail batch [-budget-ua N] [-threshold-ua N] [-marker D0 [-budget-uc N]] [-json path|-] pairs.csv
+  coulombtrail batch [-budget-ua N] [-threshold-ua N] [-marker D0 [-budget-uc N]] [-bootstrap N] [-json path|-] pairs.csv
 
 Batch expects a before,after header and at least two distinct pairs.
 Paths are relative to the manifest. Every pair must meet the limits.
+With 10+ independent pairs, -bootstrap adds descriptive 95% intervals
+for mean changes (1000–100000 resamples, at most 10000000 pair draws).
 
 Use -marker with the name of an active-high 0/1 column in both captures.
 -budget-ua limits the increase in whole-trace mean current (µA).
@@ -175,10 +178,20 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		return nil
 	})
 	var html string
+	var resamples int
 	nargs := 1
 	if flags.Name() == "compare" {
 		flags.StringVar(&html, "html", "", "HTML report path")
 		nargs = 2
+	} else {
+		flags.Func("bootstrap", "paired resamples", func(s string) error {
+			n, err := strconv.Atoi(s)
+			if err != nil || n < 1000 || n > 100000 {
+				return errors.New("expected an integer from 1000 to 100000")
+			}
+			resamples = n
+			return nil
+		})
 	}
 	js := flags.String("json", "", "JSON report path or -")
 	if err := flags.Parse(args); err != nil {
@@ -202,7 +215,7 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		}
 	})
 	if flags.Name() == "batch" {
-		return batch(flags.Arg(0), opts, *js, out)
+		return batch(flags.Arg(0), opts, *js, resamples, out)
 	}
 	paths := append([]string{}, flags.Args()...)
 	if html != "" {

@@ -2,7 +2,7 @@
 
 **Did a firmware operation start drawing more current, or is it running more often?** Compare two recordings from the same board. Count operations using a digital channel, measure charge per call and separate recurring pulses from changes in background current.
 
-[**Compare two CSVs in your browser**](https://snopshot26.github.io/coulombtrail/) · [Sample recordings](https://snopshot26.github.io/coulombtrail/sample.zip) · [CLI and CSV guide](USAGE.md)
+[**Compare two CSVs in your browser**](https://snopshot26.github.io/coulombtrail/) · [Sample recordings](https://snopshot26.github.io/coulombtrail/sample.zip) · [Joulescope JLS](USAGE.md#compare-joulescope-files) · [CLI and CSV guide](USAGE.md)
 
 [![Ten seconds recorded before and after a firmware change. Large spikes stay the same while new smaller pulses add 2 microamps.](assets/current.gif)](https://snopshot26.github.io/coulombtrail/)
 
@@ -73,6 +73,20 @@ Unpack [three synthetic pairs](https://github.com/snopshot26/coulombtrail/releas
 | 3 | +1.0 µC | Fail |
 
 The median increase is just 0.1 µC. The third pair exceeds the 0.5 µC limit, so the command exits 1. Open that pair in the [browser](https://snopshot26.github.io/coulombtrail/) to inspect the pulses. For your own runs, put `before,after` on the first line of the manifest and a different pair of paths on each row. Match the board and workload within each pair.
+
+## How much do repeated runs vary?
+
+Unzip the [20-pair synthetic dataset](https://github.com/snopshot26/coulombtrail/releases/latest/download/paired-demo.zip) next to your CLI.
+
+```sh
+./coulombtrail batch -bootstrap 10000 -marker D0 -budget-uc 0.25 paired-demo/pairs.csv
+```
+
+The average increase is **0.10 µC per operation**. Resampling the pairs gives a 95% interval of **0.02 to 0.18 µC** for that mean. Ten individual pairs exceed the 0.25 µC budget and the command exits 1. This example uses constructed changes of −0.10 and +0.30 µC in equal numbers. The [interval](USAGE.md#estimate-uncertainty-across-runs) assumes independent measurements and cannot account for thermal drift.
+
+## Compare Joulescope recordings
+
+With the [optional Python adapter](tools/jls_compare.py), compare two completed JLS v2 files directly from the command line. If your recording has an aligned digital channel and the firmware runs a known number of operations, check the count as well. [Setup, example files and limitations](USAGE.md#compare-joulescope-files).
 
 ## Fail a build when the average rises
 

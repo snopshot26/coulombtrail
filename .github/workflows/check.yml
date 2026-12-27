@@ -37,3 +37,18 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deploy
+  jls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyjls==0.19.4
+      - run: go build -o coulombtrail ./cmd/coulombtrail
+      - run: python tools/test_jls_compare.py -v

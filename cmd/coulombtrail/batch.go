@@ -29,14 +29,15 @@ func summarize(deltas []float64) deltaStats {
 }
 
 type batchReport struct {
-	Schema      int          `json:"schema"`
-	Status      string       `json:"status"`
-	PairCount   int          `json:"pair_count"`
-	BudgetUA    *float64     `json:"budget_ua"`
-	ThresholdUA *float64     `json:"threshold_ua"`
-	DeltaUA     deltaStats   `json:"delta_ua"`
-	Marker      *batchMarker `json:"marker,omitempty"`
-	Pairs       []pairResult `json:"pairs"`
+	Schema      int              `json:"schema"`
+	Status      string           `json:"status"`
+	PairCount   int              `json:"pair_count"`
+	BudgetUA    *float64         `json:"budget_ua"`
+	ThresholdUA *float64         `json:"threshold_ua"`
+	DeltaUA     deltaStats       `json:"delta_ua"`
+	Marker      *batchMarker     `json:"marker,omitempty"`
+	Bootstrap   *bootstrapReport `json:"bootstrap,omitempty"`
+	Pairs       []pairResult     `json:"pairs"`
 }
 
 type batchMarker struct {
@@ -64,7 +65,7 @@ type pairMarker struct {
 	DeltaMeanChargeUC  *float64 `json:"delta_mean_charge_uc"`
 }
 
-func readBatch(manifest string, opts trail.Options, output string) (*batchReport, error) {
+func readBatch(manifest string, opts trail.Options, output string, resamples int) (*batchReport, error) {
 	// Track filesystem identities, including aliases across different rows.
 	type file struct {
 		path string
@@ -122,6 +123,9 @@ func readBatch(manifest string, opts trail.Options, output string) (*batchReport
 		if err != nil {
 			return nil, fmt.Errorf("manifest: %w", err)
 		}
+		if resamples > 0 && len(report.Pairs) >= maxPairDraws/resamples {
+			return nil, fmt.Errorf("-bootstrap requires pair count × resamples <= %d", maxPairDraws)
+		}
 		line, _ := reader.FieldPos(0)
 		var paths [2]string
 		for i, name := range row {
@@ -166,6 +170,13 @@ func readBatch(manifest string, opts trail.Options, output string) (*batchReport
 		report.Pairs = append(report.Pairs, p)
 	}
 	report.PairCount = len(report.Pairs)
+	if resamples > 0 {
+		if report.PairCount < 10 {
+			return nil, errors.New("-bootstrap needs at least 10 distinct capture pairs")
+		}
+		// Both metrics must still be in manifest order, before summarize sorts them.
+		report.Bootstrap = report.pairedBootstrap(currents, charges, resamples)
+	}
 	if report.PairCount < 2 {
 		return nil, errors.New("batch needs at least two distinct capture pairs")
 	}
@@ -177,8 +188,8 @@ func readBatch(manifest string, opts trail.Options, output string) (*batchReport
 	return report, nil
 }
 
-func batch(manifest string, opts trail.Options, output string, out io.Writer) (int, error) {
-	report, err := readBatch(manifest, opts, output)
+func batch(manifest string, opts trail.Options, output string, resamples int, out io.Writer) (int, error) {
+	report, err := readBatch(manifest, opts, output, resamples)
 	if err != nil {
 		return 2, err
 	}
@@ -213,6 +224,9 @@ func (r *batchReport) writeText(out io.Writer) error {
 	show("Mean current change", "µA", &r.DeltaUA)
 	if r.Marker != nil {
 		show(fmt.Sprintf("Marker %q mean charge change", r.Marker.Column), "µC per operation", r.Marker.DeltaMeanChargeUC)
+	}
+	if r.Bootstrap != nil {
+		r.Bootstrap.writeText(w)
 	}
 	for i, p := range r.Pairs {
 		fmt.Fprintf(w, "%d  %s  %q → %q  %.6g → %.6g µA (%+.6g µA)\n", i+1, p.Status, p.Before, p.After, p.BeforeMeanUA, p.AfterMeanUA, displayDelta(p.DeltaUA))
