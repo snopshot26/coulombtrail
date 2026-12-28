@@ -96,8 +96,9 @@ func CompareStreamsContext(ctx context.Context, left, right io.ReadSeeker, befor
 	if sink != nil && options.Marker == "" {
 		return nil, fmt.Errorf("operation sink requires a marker")
 	}
-	stream := func(side string) OperationSink {
-		if sink == nil {
+	var beforeRuns, afterRuns operationSample
+	stream := func(side string, preview *operationSample) OperationSink {
+		if options.Marker == "" {
 			return nil
 		}
 		return func(event OperationEvent) error {
@@ -105,14 +106,18 @@ func CompareStreamsContext(ctx context.Context, left, right io.ReadSeeker, befor
 				return err
 			}
 			event.Side = side
-			return sink(event)
+			preview.add(event)
+			if sink != nil {
+				return sink(event)
+			}
+			return nil
 		}
 	}
-	a, err := analyze(left, before, options, stream("before"))
+	a, err := analyze(left, before, options, stream("before", &beforeRuns))
 	if err != nil {
 		return nil, fmt.Errorf("before: %w", err)
 	}
-	b, err := analyze(right, after, options, stream("after"))
+	b, err := analyze(right, after, options, stream("after", &afterRuns))
 	if err != nil {
 		return nil, fmt.Errorf("after: %w", err)
 	}
@@ -154,6 +159,7 @@ func CompareStreamsContext(ctx context.Context, left, right io.ReadSeeker, befor
 		m.CurrentChange = m.currentChange(a.DurationS, b.DurationS)
 		m.BudgetUC = applyBudget(options.BudgetUC, m.DeltaMeanChargeUC)
 		r.Marker = m
+		r.OperationPreview = append(beforeRuns.events(), afterRuns.events()...)
 	}
 	for _, w := range a.warnings {
 		r.warn("before", "Before: "+w.text, w.detail)

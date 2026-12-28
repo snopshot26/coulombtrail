@@ -1,7 +1,8 @@
 // Verify that browser inputs produce the same event groups and verdict as the native binary.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {execFileSync} = require('node:child_process');
+const {execFileSync,spawnSync} = require('node:child_process');
+const os = require('node:os'), path = require('node:path');
 globalThis.crypto ??= require('node:crypto').webcrypto;
 require('../docs/wasm_exec.js');
 const waveform = current => new TextEncoder().encode(
@@ -20,8 +21,9 @@ async function checkPicker(samples) {
     querySelector: selector => selector === 'output' ? note : {},
     elements: {keysight:{checked:false},markers:{},expected:{value:''},lower:{value:''},upper:{value:''},amplitude:{checked:false}, before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, budgetUC:{value:''}, marker:{value:' D0 '}}
   };
-  const dialog = {addEventListener(){}, close(){}};
-  const document = {getElementById: id => ({'ct-form':form, 'ct-dialog':dialog})[id] || {}};
+  const handlers = {}, cancel = {};
+  const dialog = {addEventListener(key,fn){handlers[key]=fn}, close(){}};
+  const document = {getElementById: id => ({'ct-form':form, 'ct-dialog':dialog, 'ct-stop':cancel})[id] || {}};
   let job, result;
   class Worker {
     terminate() {}
@@ -115,6 +117,8 @@ async function checkPicker(samples) {
   form.elements.expected = {value:''};
   for (reply of [
     {...valid, marker:{...valid.marker,min_operation_us:12}},
+    {...valid, marker:{...valid.marker,current_change:undefined}},
+    {...valid, operation_preview:undefined},
     {...valid, group_by_amplitude:true},
     {...valid, status:'pass', marker:undefined},
     {...valid, marker:{...valid.marker,column:'D1'}},
@@ -150,6 +154,71 @@ async function checkPicker(samples) {
     assert.equal(result,undefined);
     assert.match(note.textContent,/Reload/);
   }
+  // Cancel synchronously, then simulate a queued reply and a delayed close.
+  let pending;
+  class PendingWorker {
+    postMessage(){ pending=this; }
+    terminate(){ this.stopped=true; }
+  }
+  start(document, {loadComparison(report){result = report;}}, PendingWorker);
+  fields.keysight.checked=true;
+  fields.after.files=[];
+  form.oninput({target:{type:'file'}});
+  assert.equal(fields.keysight.checked,false);
+  fields.after.files=[files[1]];
+  form.oninput({target:{type:'file'}});
+  confirmUnits(true);
+  result = undefined;
+  form.onsubmit({preventDefault(){}});
+  const first = pending;
+  cancel.onclick();
+  assert(first.stopped);
+  first.onmessage({data:{report:JSON.stringify(confirmed)}});
+  assert.equal(result,undefined);
+  dialog.open=true;
+  form.onsubmit({preventDefault(){}});
+  handlers.close();
+  assert(!pending.stopped);
+  handlers.cancel();
+  assert(pending.stopped);
+  form.onsubmit({preventDefault(){}});
+  pending.onmessage({data:{report:JSON.stringify(confirmed)}});
+  assert.deepEqual(result,confirmed);
+}
+
+function checkReviewPairs(source) {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ct-parity-'));
+  try {
+    const cli=path.join(dir,process.platform==='win32'?'ct.exe':'ct');
+    execFileSync('go',['build','-o',cli,'./cmd/coulombtrail']);
+    const names=['before.csv','after.csv'];
+    for (const size of [5,240001]) {
+      const data=names.map((name,side)=>{
+        const rows=['Time(us),Current(uA),D0'];
+        for(let i=0;i<size;i++){
+          // The after trace loses work and clips both edges.
+          const high=side ? i%40===0||i===size-1 : i%20===1;
+          rows.push(i+','+(side?2:3)+','+Number(high));
+        }
+        const bytes=Buffer.from(rows.join('\n')+'\n');
+        fs.writeFileSync(path.join(dir,name),bytes);
+        return source(bytes,name);
+      });
+      const native=spawnSync(cli,['compare','-marker','D0','-budget-ua','0','-json','-',...names],{cwd:dir,encoding:'utf8'});
+      assert.equal(native.status,3,native.stderr);
+      const expected=JSON.parse(native.stdout);
+      const actual=JSON.parse(globalThis.compareCaptures(...data,0,'D0').report);
+      assert.deepEqual(actual,expected);
+      assert(actual.marker.current_change.fewer_operations);
+      assert(actual.warning_details.some(d=>d.code==='marker_incomplete'&&d.scope==='after'));
+      assert(actual.operation_preview.length<=44);
+      assert(actual.operation_preview.at(-1).clipped_end);
+      console.log('Native and WASM match including warnings and operation preview:',size,'samples per capture.');
+    }
+  } finally {
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+
 }
 
 async function check() {
@@ -183,6 +252,7 @@ async function check() {
   assert.equal(gated.before.name, 'old.csv');
   assert.equal(gated.after.name, 'new.csv');
   assert.ok(globalThis.compareCaptures(source(samples[0],"a"), source(new Uint8Array(),"b"), null).error);
+  checkReviewPairs(source);
   const broken = {name: 'broken', size: 42, read() { return null; }};
   assert.ok(globalThis.compareCaptures(broken, broken, null).error);
   console.log('File picker, worker and WebAssembly match native output. File labels, gating and invalid input passed.');

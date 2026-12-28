@@ -41,6 +41,9 @@ type Report struct {
 	// WarningDetails follows Warnings in order. Older reports omit it.
 	WarningDetails []WarningDetail   `json:"warning_details,omitempty"`
 	Conditions     *ConditionSummary `json:"conditions,omitempty"`
+	// OperationPreview is a bounded subset of the marker journal, in order.
+	// Absent when no high runs were observed or in earlier schema 1 reports.
+	OperationPreview []OperationEvent `json:"operation_preview,omitempty"`
 }
 
 // WarningDetail explains one review condition. Rule describes the acceptable

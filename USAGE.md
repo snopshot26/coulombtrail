@@ -172,6 +172,14 @@ The two parts replace `complete_ua` in the sum. Swapping recordings reverses bot
 
 **Check the work count first.** `fewer_operations` means the after recording contains fewer complete runs. Check the recording lengths, digital edges and workload log. A budget can pass despite skipped work. Use `-expect-operations` or [check the capture conditions](#verify-the-experiment-before-applying-a-budget) to require the expected count. Gross charge includes concurrent activity. Attribution to individual tasks needs independent evidence. Without a marker, only the waveform and its pulse families are available.
 
+### Inspect a marked run
+
+In the browser or standalone HTML, read the verdict above the graph. For **review**, check the affected side, measured value, acceptable range and recommended action. A pass applies to the requested limits. The browser picker leaves setup conditions unchecked. Use `compare -conditions` with `-html` to include that check.
+
+Choose **Inspect operation** to focus both traces on the selected elapsed time. The highlight belongs to one trace. Runs with the same index on different traces can refer to different work. Read exact marker times and measured charge beside the selector. The graph still shows time bins, so a short run can occupy part of one bin. **Full recording** restores the original scale. Unavailable samples stay blank and clipped runs show which edge was missing.
+
+The preview keeps the first 20 runs, the highest-charge complete run and the final run on each side. Overlaps appear once. Use the CLI for any omitted run. Exported reports include local file names and sample windows. Check them before sharing.
+
 ### Export every marker run
 
 Use `-operations` with `compare -marker` to inspect individual operations. The demo writes 40 data rows, first the 20 runs from **before**, then the 20 from **after**.
@@ -217,7 +225,7 @@ In the browser, enter the marker column and an **Allowed increase in mean charge
 
 The demo passes the 3 µA current limit and exceeds the 0.5 µC per-operation limit, so this command exits 1. You can omit either budget. Supplying `-budget-uc` without a marker gives exit 2. A quality warning always takes precedence, including when a capture lacks a complete cycle. Inspect the operation counts too. A change in frequency can hide a cost increase in the whole-recording average.
 
-**Highest charge** locates the complete operation with the largest signed charge in each capture. The first exact tie wins. When all charges are negative, the highest is the one closest to zero. Use its start and exclusive end times to find the operation in the source data. The charge limit applies to the mean across complete operations. The analyzer retains running totals, one open operation and one maximum per trace regardless of capture length.
+**Highest charge** locates the complete operation with the largest signed charge in each capture. The first exact tie wins. When all charges are negative, the highest is the one closest to zero. Use its start and exclusive end times to find the operation in the source data. The charge limit applies to the mean across complete operations. The analyzer retains running totals, one open operation, one maximum and a bounded preview per trace regardless of capture length.
 
 ## Input
 
@@ -261,6 +269,7 @@ The single-pair report uses schema 1 with units in field names. Times are relati
 - Each marker side has `complete_count`, `incomplete_count`, `mean_charge_uc`, `mean_duration_s`, `active_charge_uc`, `active_duration_s`, `active_mean_ua`, `rest_charge_uc`, `rest_duration_s` and `rest_mean_ua`. A level with zero duration has null mean current. With no complete operation, both per-operation means and their charge comparison are null.
 - With acquisition checks enabled, `marker` includes the supplied `expect_operations`, `min_operation_us` and `max_operation_us` settings. Each side reports `too_short_count` and `too_long_count` when nonzero. In batch JSON, settings appear on the root marker and each pair’s marker prefixes these counts with `before_` or `after_`.
 - Each marker side also has `max_operation` with `start_s`, exclusive `end_s` and gross `charge_uc`. This field is null when there are no complete operations. Older schema 1 reports may omit `max_operation` and `budget_uc`.
+- For marked comparisons the optional root array `operation_preview` contains up to 22 [journal entries](#export-every-marker-run) per side in capture order with the original one-based indices. It is omitted when neither side contains a high run and in older schema 1 reports. Use the marker totals for calculations.
 - Single-pair reports include the [current breakdown](#explain-the-change-in-mean-current) in `marker.current_change` (`report.Marker.CurrentChange` in Go) and complete and incomplete charge totals on each side. Older schema 1 reports can omit these fields.
 - Each trace has `name`, `samples`, `duration_s`, `interval_us`, `mean_ua`, `background_ua`, `floor_ua`, `threshold_ua`, `peak_ua` and `overview`. Up to 1,000 equal time bins store [start seconds, minimum µA, maximum µA, weighted mean µA].
 - Groups are sorted by absolute change. Each has a local `id`, `duration_us`, nullable `period_ms`, `before_count`, `after_count`, `before_ua`, `after_ua`, `delta_ua`, `before_window` and `after_window`. Matched groups use after timing. Missing sides have null windows and zero contribution.

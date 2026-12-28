@@ -3,7 +3,9 @@ package coulombtrail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -101,5 +103,41 @@ func TestCancelEachPassWithoutEvents(t *testing.T) {
 		if r != nil || !errors.Is(err, context.Canceled) || left.reads != 1 || left.pass != pass {
 			t.Fatal(pass, left.reads, left.pass, err)
 		}
+	}
+}
+
+func TestOperationPreview(t *testing.T) {
+	var input strings.Builder
+	input.WriteString("Time(s),D0,Current(uA)\n")
+	for i := 0; i <= 10001; i++ {
+		// First and final high runs are clipped. Tied complete peaks #31 and #32.
+		current := -3
+		if i == 60 || i == 62 {
+			current = -2
+		}
+		bit := 1 - i%2
+		if i == 10001 {
+			bit = 1
+		}
+		fmt.Fprintf(&input, "%d,%d,%d\n", i, bit, current)
+	}
+	left, right := input.String(), eventCSV
+	var want []OperationEvent
+	r, err := CompareStreamsContext(context.Background(), strings.NewReader(left), strings.NewReader(right),
+		"a", "b", Options{Marker: "D0"}, func(e OperationEvent) error {
+			if e.Index <= 20 || e.Index == 31 || e.Index == 5001 {
+				want = append(want, e)
+			}
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := CompareBytes([]byte(left), []byte(right), Options{Marker: "D0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 25 || !slices.Equal(want, r.OperationPreview) || !slices.Equal(want, plain.OperationPreview) {
+		t.Fatalf("got %+v and %+v, want %+v", r.OperationPreview, plain.OperationPreview, want)
 	}
 }

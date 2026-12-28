@@ -1,5 +1,5 @@
 const assert=require('assert'),fs=require('fs'),html=fs.readFileSync('internal/report.html','utf8'),script=html.split('<script>')[1].split('</script>')[0],data=require('../docs/example.json');
-const n=()=>({clientWidth:375,clientHeight:220,rows:[],cells:[],classList:{toggle(){}},dataset:{},replaceChildren(){this.rows=[]},append(){},querySelector(){return n()},setAttribute(){},getContext(){return new Proxy({},{get(){return ()=>{}}})},insertRow(){const tr=n();this.rows.push(tr);return tr},insertCell(){const td=n();this.cells.push(td);return td}});
+const n=()=>({clientWidth:375,clientHeight:220,rows:[],cells:[],children:[],classList:{toggle(){}},dataset:{},replaceChildren(){this.rows=[];this.children=[]},append(c){this.children.push(c)},querySelector(){return n()},setAttribute(){},getContext(){return new Proxy({},{get(){return ()=>{}}})},insertRow(){const tr=n();this.rows.push(tr);return tr},insertCell(){const td=n();this.cells.push(td);return td}});
 const t=Object.fromEntries([...html.matchAll(/id="(.*?)"/g)].map(m=>[m[1],n()]));t.report.textContent=JSON.stringify(data);
 const win={addEventListener(){}};
 new Function('window','document','devicePixelRatio',script)(win,{getElementById:id=>t[id],createElement:n},1);
@@ -21,7 +21,7 @@ assert(win.loadComparison({...data,marker:{...data.marker,before:missing,delta_m
 assert.equal(t.operations.rows[0].cells[1].textContent,'—');
 assert.equal(t.levels.rows[0].cells[3].textContent,'—');
 assert(!win.loadComparison({...data,marker:{...data.marker,before:missing}}));
-assert(win.loadComparison({...data,marker:undefined}));
+assert(win.loadComparison({...data,marker:undefined,operation_preview:undefined}));
 assert(t.marker.hidden);
 t.reset.onclick();
 assert(!t.marker.hidden);
@@ -40,9 +40,12 @@ assert(!win.loadComparison({...gated,marker:{...gated.marker,budget_uc:'0'}}));
 assert(!win.loadComparison({...gated,marker:{...gated.marker,after:{...data.marker.after,max_operation:{...peak,end_s:peak.start_s}}}}));
 const legacy=JSON.parse(JSON.stringify(data));
 delete legacy.marker.budget_uc;
+delete legacy.marker.current_change;
+delete legacy.operation_preview;
 for(const side of ['before','after'])delete legacy.marker[side].max_operation;
 assert(win.loadComparison(legacy));
 assert.equal(t.operations.rows.length,4);
+assert(t.breakdown.hidden && t.run.disabled);
 assert.equal(t.gate.textContent,'compared · No budget');
 console.log('Charge budgets, maximum operations and earlier schema 1 reports passed.');
 const timed={...data,status:'review',marker:{...data.marker,expect_operations:20,
@@ -55,9 +58,44 @@ assert(!win.loadComparison({...timed,marker:{...timed.marker,expect_operations:1
 assert(!win.loadComparison({...timed,marker:{...timed.marker,min_operation_us:1101}}));
 assert(!win.loadComparison({...timed,marker:{...timed.marker,after:{...timed.marker.after,too_long_count:20}}}));
 assert(!win.loadComparison({...data,keysight:true}));
-assert(!win.loadComparison({...data,marker:undefined,keysight:'true'}));
-assert(win.loadComparison({...data,marker:undefined,keysight:true,before:{...data.before,samples:3000001}}));
+assert(!win.loadComparison({...data,marker:undefined,operation_preview:undefined,keysight:'true'}));
+assert(win.loadComparison({...data,marker:undefined,operation_preview:undefined,keysight:true,before:{...data.before,samples:3000001}}));
 assert.equal(t.stats.rows[0].cells[1].textContent,'3,000,001');
 assert(!t.keysight.hidden && t.marker.hidden);
 t.reset.onclick();
 assert(t.keysight.hidden && !t.marker.hidden);
+
+
+assert.equal(t.ratePart.textContent,'0 µA');
+assert.equal(t.costPart.textContent,'+2 µA');
+assert.equal(t.runs.textContent.startsWith('40 of 40 runs'),true);
+t.run.value='39';
+t.run.onchange();
+assert.equal(t.time.textContent,'9.8 s');
+assert.match(t.runInfo.textContent,/Complete .*9.8 → 9.801 s/);
+t.overview.onkeydown({key:'Home',preventDefault(){}});
+assert.equal(t.time.textContent,'9.76 s');
+t.run.value='';
+t.run.onchange();
+assert.equal(t.time.textContent,'0 s');
+const warning_details=[{scope:'after',code:'marker_count',metric:'complete runs',unit:'operations',measured:0,rule:'=',expected:20,action:'Verify edges.'},
+ {scope:'pair',code:'conditions_mismatch',field:'board',action:'Match both boards.'}];
+const review={...data,status:'review',conditions:{goal:'firmware'},warnings:['Count mismatch','Setup mismatch'],warning_details,
+  marker:{...data.marker,after:missing,delta_mean_charge_uc:null,
+   current_change:{...data.marker.current_change,fewer_operations:true,rate_ua:null,charge_ua:null}},
+  operation_preview:[{...data.operation_preview[0],start_s:0,complete:false,clipped_start:true}]};
+assert(win.loadComparison(review));
+assert(!t.lost.hidden && !t.notice.hidden);
+assert.match(t.reason.textContent,/firmware/);
+assert.equal(t.ratePart.textContent,'Unavailable');
+assert.deepEqual(t.warnings.children[0].children.map(n=>n.textContent),['after / marker_count','Count mismatch','complete runs: 0 operations · expected = 20 operations','Verify edges.']);
+assert.deepEqual(t.warnings.children[1].children.map(n=>n.textContent),['pair / conditions_mismatch','Setup mismatch','board','Match both boards.']);
+t.run.value='0';
+t.run.onchange();
+assert.match(t.runInfo.textContent,/Clipped start/);
+assert(!win.loadComparison({...review,operation_preview:[{...review.operation_preview[0],side:'invalid'}]}));
+assert(!win.loadComparison({...review,marker:{...review.marker,current_change:{}}}));
+t.reset.onclick();
+assert.equal(t.run.value,'');
+assert(t.lost.hidden && t.notice.hidden && t.journal.open===false);
+console.log('Review actions, missing split, selected bins, clipping and reset passed.');

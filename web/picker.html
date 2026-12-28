@@ -5,9 +5,9 @@
 #ct-dialog::backdrop{background:#08121bc7}
 #ct-dialog h2{font:650 24px/1.25 system-ui;color:white;margin:0}
 #ct-dialog p{font-size:14px;color:#c2cccc;margin:.8em 0}
-#ct-dialog form,#ct-dialog fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#ct-dialog form,#ct-dialog fieldset{display:grid;min-width:0;grid-template-columns:minmax(0,1fr);gap:14px}
 #ct-dialog fieldset{margin:0;padding:0;border:0;min-width:0}
-#ct-dialog label{display:grid;gap:4px;color:#b2d6ce;font:500 14px system-ui}
+#ct-dialog label{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;color:#b2d6ce;font:500 14px system-ui}
 #ct-dialog input{font:14px system-ui;max-width:100%;box-sizing:border-box;width:100%;border:1px solid #456361;color:white;background:#102527;border-radius:6px;padding:10px}
 #ct-dialog summary{cursor:pointer;color:#a6efca}
 #ct-dialog details[open]{display:grid;gap:10px}
@@ -25,11 +25,11 @@
 @media(max-width:510px){#ct-dialog input{font-size:16px}#ct-dialog h2{font-size:20px}}
 </style>
 <h2 id="ct-title">Compare two recordings</h2>
-<p>Choose two CSVs from the same test. Analysis runs locally in this tab. Include units in the headers, e.g. <code>Timestamp (ms),Current (µA)</code>, or confirm Keysight units below.</p>
-<p><a href="sample.zip" download>Download a sample pair</a> · <a href="https://github.com/snopshot26/coulombtrail/blob/main/USAGE.md">Accepted formats</a></p>
+<p>Choose two CSVs from the same test. Analysis runs locally in this tab. Include units in the headers, e.g. <code>Timestamp (ms),Current (µA)</code>, or confirm Keysight units below after selecting both files.</p>
+<p><a href="sample.zip" download>Download a sample pair</a> · <a rel="noreferrer" href="https://github.com/snopshot26/coulombtrail/blob/main/USAGE.md">Accepted formats</a></p>
 <form id="ct-form">
-<label>Before<input name="before" type="file" accept=".csv,.tsv,.txt" required></label>
-<label>After<input name="after" type="file" accept=".csv,.tsv,.txt" required></label>
+<label>Before<input name="before" type="file" autocomplete="off" accept=".csv,.tsv,.txt" required></label>
+<label>After<input name="after" type="file" autocomplete="off" accept=".csv,.tsv,.txt" required></label>
 <div>
 <label class="levels"><input name="keysight" type="checkbox" autocomplete="off" aria-describedby="ct-units">I confirm both Keysight 14585A files use seconds and amperes.</label>
 <small id="ct-units">Channel 2 Current Avg only. Check the instrument settings. These files omit units and have no operation marker.</small>
@@ -70,23 +70,23 @@
     note.textContent = "";
     dialog.showModal();
   };
-  document.getElementById("ct-stop").onclick = () => dialog.close();
-  dialog.addEventListener("close",stop);
+  // close events are queued. Invalidate the active job now so a late reply
+  // cannot replace the visible report or cancel a subsequent comparison.
+  document.getElementById("ct-stop").onclick = () => { stop(); dialog.close(); };
+  dialog.addEventListener("cancel",stop);
+  dialog.addEventListener("close",() => { if (!dialog.open) stop(); });
   const fields = form.elements;
-  let pairSelected = false;
   form.oninput = event => {
     stop();
     note.textContent = "";
     // Confirm units for each new pair. Disabled marker inputs retain their
     // values for the next ordinary CSV comparison without blocking validation.
-    if (event.target.type === "file") {
-      if (pairSelected) fields.keysight.checked = false;
-      pairSelected = fields.before.files.length > 0 && fields.after.files.length > 0;
-    }
+    if (event.target.type === "file") fields.keysight.checked = false;
     fields.markers.disabled = fields.markers.hidden = fields.keysight.checked;
   };
   form.onsubmit = event => {
     event.preventDefault();
+    if (worker) return;
     const before = fields.before.files[0];
     const after = fields.after.files[0];
     const limit = input => input.value === "" ? null : input.valueAsNumber;
@@ -133,6 +133,9 @@
           // A cached worker or WebAssembly module may have ignored newer options.
           const markerMatches = marker
             ? report?.marker?.column === marker && report.marker.budget_uc === budgetUC
+              && report.marker.current_change
+              && (report.operation_preview?.length || [report.marker.before, report.marker.after].every(
+                side => side.complete_count === 0 && side.incomplete_count === 0))
               && Object.entries(checks).every(([k,v]) => (report.marker[k] ?? null) === v)
             : report?.marker === undefined;
           if (!markerMatches || report?.budget_ua !== budget || (report?.group_by_amplitude ?? false) !== amplitude ||
@@ -140,7 +143,10 @@
             note.textContent = "The analyzer returned different comparison settings. Reload this page and try again.";
             return;
           }
-          window.loadComparison(report);
+          if (window.loadComparison(report) === false) {
+            note.textContent = "Invalid comparison. Reload the page and try again.";
+            return;
+          }
           dialog.close();
         } catch (error) { note.textContent = error.message; }
       };

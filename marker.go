@@ -109,6 +109,34 @@ type OperationEvent struct {
 // if comparison fails. A nil sink disables the stream.
 type OperationSink func(OperationEvent) error
 
+// Keep both boundary runs and the first maximum available for inspection
+// without growing the HTML or JSON with the number of operations.
+type operationSample struct {
+	first      []OperationEvent
+	peak, last OperationEvent
+}
+
+func (s *operationSample) add(e OperationEvent) {
+	if e.Index <= 20 {
+		s.first = append(s.first, e)
+	}
+	if e.Complete && (!s.peak.Complete || e.ChargeUC > s.peak.ChargeUC) {
+		s.peak = e
+	}
+	s.last = e
+}
+
+func (s *operationSample) events() []OperationEvent {
+	rows := s.first
+	if s.peak.Index > len(rows) && s.peak.Index != s.last.Index {
+		rows = append(rows, s.peak)
+	}
+	if s.last.Index > len(s.first) {
+		rows = append(rows, s.last)
+	}
+	return rows
+}
+
 // MarkerStats partitions the entire recording by digital level. Only runs
 // with both observed edges enter the means and the maximum. Exact ties keep the first run.
 type MarkerStats struct {

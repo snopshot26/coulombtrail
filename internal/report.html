@@ -43,9 +43,9 @@ small{font-size:12px}
 .metric{padding:0 22px;display:flex;flex-direction:column;justify-content:center;overflow-wrap:anywhere}
 .metric+.metric{border-left:1px solid var(--line)}
 .metric strong{font:500 clamp(21px,2.45vw,34px)/1.5 var(--mono);letter-spacing:-1.3px}
-.metric small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.metric:last-child strong{font-size:clamp(18px,2vw,26px);line-height:1.95}
-#change{color:var(--mint)}
+.metric small{unicode-bidi:isolate}
+.panel.summary .metric:last-child strong{font-size:clamp(18px,2vw,26px);line-height:1.95}
+#change{color:var(--ink)}
 .pad{padding:17px 20px}
 .key{font:12px var(--mono);gap:15px}
 .key span:before,.label.before:before,.label.after:before{content:"";display:inline-block;width:14px;height:2px;background:currentColor;vertical-align:middle;margin-right:7px}
@@ -55,7 +55,7 @@ small{font-size:12px}
 canvas{display:block;width:100%;height:260px;background:#090f13;border-block:1px solid var(--line);cursor:crosshair;touch-action:pan-y}
 .reading{font:12px/1.6 var(--mono);display:flex;gap:5px 18px;flex-wrap:wrap;align-items:center;padding:10px 20px;color:var(--ink)}
 .help{font:12px/1.4 system-ui;color:var(--muted);margin-left:auto}
-.split{display:grid;grid-template-columns:1.08fr 1fr;gap:16px}
+.split{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:16px}
 .split p,.detail p,footer{font-size:13px}
 table{width:100%;border-collapse:collapse;font:13px/1.45 var(--mono);text-align:right}
 th,td{padding:10px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -72,13 +72,43 @@ td small{display:block;font:12px/1.5 system-ui}
 tfoot tr:last-child{font-weight:bold}
 #raw{height:200px;cursor:auto}
 #markerColumn{font:600 15px var(--mono);color:var(--mint);overflow-wrap:anywhere}
-#markerDelta{font:500 18px var(--mono);color:var(--mint)}
+#markerDelta{font:500 18px var(--mono);overflow-wrap:anywhere}
 #marker table{table-layout:fixed}
 #marker .split{gap:0}
 #marker p{font-size:13px}
 @media(min-width:941px){#marker table+table{border-left:1px solid var(--line)}}
 #notice{padding:14px 20px;border-color:#654d30;color:var(--after);overflow-wrap:anywhere}
-ul{padding-left:20px;margin:6px 0 0}
+#warnings{padding:0;list-style:none;margin:6px 0 0}
+#warnings li{color:var(--ink);border-top:1px solid var(--line);padding:9px 0}
+#warnings li:last-child{padding-bottom:0}
+#warnings code,#warnings small{display:block;font-size:13px}
+#warnings code{color:var(--after);margin-bottom:2px}
+#reason{margin:-8px 0 16px}
+#lost{color:var(--after);border-left:3px solid;padding:9px 14px;background:#241e17;margin-bottom:16px}
+#breakdown{overflow-wrap:anywhere}
+#breakdown .row{padding:13px 20px;border-bottom:1px solid var(--line)}
+#breakdown strong{font:500 20px/1.6 var(--mono)}
+#breakdown .summary{padding-block:13px}
+#breakdown p{font-size:13px;padding:0 20px 14px}
+#workload{color:var(--mint);font:14px/1.45 var(--mono)}
+#workload.fewer{color:var(--after)}
+#navigator{border-top:1px solid var(--line);padding:12px 20px}
+#navigator label{font-weight:600}
+#navigator select{max-width:100%;min-width:0;border-radius:6px;background:#16262c;border:1px solid #486168;padding:9px;color:var(--ink);font:inherit}
+#navigator .tools>div{flex:1 1 280px;min-width:0}
+#runInfo{font:13px/1.6 var(--mono);color:var(--mint);overflow-wrap:anywhere}
+#runInfo.clipped{color:var(--after)}
+#runs{display:block;margin-top:5px}
+#navigator details{margin:7px 0 0;font-size:13px}
+#navigator summary{color:var(--mint)}
+#navigator code{background:var(--bg);display:block;padding:10px;overflow-wrap:anywhere}
+#missing{padding:0 20px 12px;font-size:13px;color:var(--after)}
+@media(max-width:750px){
+ #navigator,#breakdown .row{padding:12px}
+ #navigator select{font-size:16px}
+ #breakdown p{padding:12px}
+ #breakdown .summary{padding:0}
+}
 details{margin-bottom:16px}
 summary{cursor:pointer;font-weight:600}
 details[open] summary{margin-bottom:12px}
@@ -109,6 +139,8 @@ footer{padding:4px 0 28px}
 <p role="alert" id="error" hidden></p>
 <div id="view" hidden>
 <div class="row intro"><h1>Current comparison</h1><span id="gate" class="status" role="status"></span></div>
+<p id="reason"></p>
+<p id="lost" hidden></p>
 <p id="keysight" hidden>Keysight 14585A · Channel 2 Current Avg. Both files omit units. The operator confirmed seconds and amperes.</p>
 <section class="panel summary" aria-label="Mean current summary">
 <div class="metric"><span class="label">Mean change</span><strong id="change"></strong><small>After − before</small></div>
@@ -117,11 +149,33 @@ footer{padding:4px 0 28px}
 <div class="metric"><span class="label">Charge change / h</span><strong id="charge"></strong><small>If the workload repeats</small></div>
 </section>
 <section class="panel" id="notice" hidden><b>Review measurements</b><ul id="warnings"></ul></section>
+<section class="panel" id="breakdown" hidden>
+<div class="row"><h2>What changed the mean current?</h2><span id="workload"></span></div>
+<div class="summary">
+<div class="metric"><span>Operation rate</span><strong id="ratePart"></strong><small id="rates"></small></div>
+<div class="metric"><span>Charge per operation</span><strong id="costPart"></strong><small id="costs"></small></div>
+<div class="metric"><span>Clipped runs</span><strong id="partialPart"></strong><small id="partials"></small></div>
+<div class="metric"><span>Marker low</span><strong id="lowPart"></strong><small id="low"></small></div>
+</div>
+<p id="splitNote"></p>
+</section>
 <section class="panel">
 <div class="pad row"><div class="row"><h2>Capture overview</h2><div class="key"><span class="before">Before</span><span class="after">After</span></div></div>
 <div class="switch" role="group" aria-label="Overview statistic"><button id="range" aria-pressed="true">Min / max</button><button id="mean" aria-pressed="false">Mean</button></div></div>
-<canvas id="overview" tabindex="0" role="slider" aria-label="Capture time cursor" aria-describedby="hint"></canvas>
+<div id="navigator" hidden>
+<div class="tools">
+<label for="run">Inspect operation</label>
+<select id="run" aria-controls="overview runInfo" aria-describedby="runs"></select>
+<div id="runInfo" aria-live="polite"></div>
+</div>
+<small id="runs"></small>
+<details id="journal"><summary>Export the full journal with the CLI</summary>
+<code>coulombtrail compare -marker D0 -operations runs.csv before.csv after.csv</code>
+<p>Replace D0 and both input paths with your marker and original files. Choose a new output path. To repeat a verdict, also include your original checks and limits.</p></details>
+</div>
+<canvas id="overview" tabindex="0" role="slider" aria-label="Capture time cursor" aria-describedby="hint runInfo missing"></canvas>
 <div class="reading"><span id="time"></span><span class="before" id="br"></span><span class="after" id="ar"></span><span class="help" id="hint">Point or use ← → to inspect time bins</span></div>
+<p id="missing" hidden></p>
 </section>
 <section class="panel" id="marker" hidden>
 <div class="pad row"><h2>Marked operations · <span id="markerColumn"></span></h2><strong id="markerDelta"></strong></div>
@@ -165,7 +219,9 @@ const fmt=n=>Math.abs(n)>0 && Math.abs(n)<0.0001?n.toExponential(2):n.toLocaleSt
 const signed=n=>Math.abs(n)<1e-9?'0':(n>0?'+':'−')+fmt(Math.abs(n));
 const period=g=>g.period_ms==null?'Unknown':fmt(g.period_ms)+' ms';
 const width=us=>us>=999.999999?fmt(us/1000)+' ms':fmt(us)+' µs';
-let initial,report,index=0,mean=false,cursor=0,axis,points=[];
+let initial,report,index=0,mean=false,cursor=0,axis,points=[],selected,domain;
+const elapsed=t=>String(Number(t.toPrecision(12)));
+const duration=s=>s>=1?fmt(s)+' s':width(s*1e6);
 function row(parent,cells){
  const tr=el(parent).insertRow();
  for(const c of cells)tr.insertCell().textContent=c;
@@ -177,6 +233,12 @@ function validate(r){
  if(r?.schema!==1||!['pass','fail','compared','review'].includes(r.status)||!nums(r,['delta_ua','extra_uc_per_hour'])||
  !(r.budget_ua===null||finite(r.budget_ua))||!Array.isArray(r.groups??[])||!Array.isArray(r.warnings??[]))return false;
  if((r.keysight!==undefined&&typeof r.keysight!=='boolean')||(r.keysight&&r.marker!=null))return false;
+ if(r.warning_details!=null&&(!Array.isArray(r.warning_details)||!r.warning_details.every(d=>
+  typeof d?.action==='string'&&(d.field&&!d.rule||nums(d,['measured','expected'])))))return false;
+ if(r.operation_preview!=null&&(!r.marker||!Array.isArray(r.operation_preview)||!r.operation_preview.every(e=>
+  nums(e,['start_s','end_s','charge_uc','duration_s'])&&sides.includes(e.side)&&Number.isSafeInteger(e.index)&&e.index>0&&
+  e.start_s>=0&&e.end_s>=e.start_s&&e.end_s<=r[e.side]?.duration_s&&e.duration_s>=0&&
+  ['complete','clipped_start','clipped_end'].every(k=>typeof e[k]==='boolean')&&e.complete===!(e.clipped_start||e.clipped_end))))return false;
  if(r.marker!=null){
   const m=r.marker;
   if(m.budget_uc!=null&&!finite(m.budget_uc))return false;
@@ -196,6 +258,9 @@ function validate(r){
    (s.complete_count?nums(s,['mean_charge_uc','mean_duration_s']):s.mean_charge_uc===null&&s.mean_duration_s===null)&&
    ['active','rest'].every(k=>s[k+'_duration_s']>0?finite(s[k+'_mean_ua']):s[k+'_duration_s']===0&&s[k+'_mean_ua']===null);
   if(typeof m.column!=='string'||!m.column.trim()||!sides.every(k=>validStats(m[k])&&validMax(m[k],r[k]?.duration_s)))return false;
+  const c=m.current_change;
+  if(c!=null&&(!nums(c,['before_rate_hz','after_rate_hz','complete_ua','incomplete_ua','rest_ua'])||
+   typeof c.fewer_operations!=='boolean'||!(nums(c,['rate_ua','charge_ua'])||c.rate_ua===null&&c.charge_ua===null)))return false;
   const comparable=m.before.complete_count>0&&m.after.complete_count>0;
   if(comparable ? !finite(m.delta_mean_charge_uc) : m.delta_mean_charge_uc!==null)return false;
  }
@@ -217,6 +282,99 @@ function decisionFormat(delta,limit,format){
  return format;
 }
 const budgetState=(delta,limit)=>delta==null?'Unavailable':delta-limit>1e-9?'Over':'Within';
+function showDecision(r){
+ const reasons={
+  compared:'No limit set.',
+  pass:'Within the requested limits. Verify equal work before claiming savings.',
+  fail:'At least one increase exceeds its limit.',
+  review:'Resolve the recording issues below before using the budget result.'
+ };
+ const setup=r.conditions?'Conditions checked for '+r.conditions.goal+'.':'Setup conditions unchecked.';
+ const scope=r.marker?'':' No marker selected. Pulse families cannot establish how much work ran.';
+ set('reason',reasons[r.status]+' '+setup+scope);
+ const m=r.marker;
+ el('lost').hidden=!m?.current_change?.fewer_operations;
+ if(!el('lost').hidden)set('lost','Fewer complete operations ('+m.before.complete_count+' → '+m.after.complete_count+'). Check the capture lengths, marker edges and workload log for skipped work before claiming savings.');
+ el('notice').hidden=!r.warnings?.length;
+ for(const [i,text] of (r.warnings??[]).entries()){
+  const li=document.createElement('li'), d=r.warning_details?.[i];
+  const add=(tag,value)=>{const node=document.createElement(tag);node.textContent=value;li.append(node)};
+  if(d)add('code',d.scope+' / '+d.code);
+  add('div',text);
+  if(d){
+   let evidence=d.field;
+   if(d.rule){
+    // Avoid rounding a boundary violation into apparent equality.
+    const measured=fmt(d.measured)===fmt(d.expected)?String(d.measured):fmt(d.measured);
+    evidence=d.metric+': '+measured+' '+d.unit+' · expected '+d.rule+' '+d.expected+' '+d.unit;
+    if(d.pair_unit)evidence+=' · '+fmt(d.before??0)+' → '+fmt(d.after??0)+' '+d.pair_unit;
+   }
+   add('small',evidence);
+   add('div',d.action);
+  }
+  el('warnings').append(li);
+ }
+}
+function showBreakdown(m){
+ const c=m?.current_change;
+ el('breakdown').hidden=!c;
+ if(!c)return;
+ const pair=(key,unit)=>[m.before,m.after].map(t=>t[key]==null?'—':fmt(t[key])).join(' → ')+' '+unit;
+ const complete=[m.before,m.after].map(t=>t.complete_count.toLocaleString('en-US')).join(' → ');
+ const cost=decisionFormat(m.delta_mean_charge_uc,m.budget_uc,signed);
+ const delta=m.delta_mean_charge_uc==null?'Charge comparison unavailable':cost(m.delta_mean_charge_uc)+' µC / operation';
+ el('workload').classList.toggle('fewer',c.fewer_operations);
+ set('workload',complete+' complete operations · '+delta);
+ set('rates',fmt(c.before_rate_hz)+' → '+fmt(c.after_rate_hz)+' / s');
+ set('costs',pair('mean_charge_uc','µC'));
+ set('partials',pair('incomplete_count','incomplete'));
+ set('low',pair('rest_charge_uc','µC'));
+ for(const [id,value] of [['ratePart',c.rate_ua],['costPart',c.charge_ua],['partialPart',c.incomplete_ua],['lowPart',c.rest_ua]]){
+  set(id,value==null?'Unavailable':signed(value)+' µA');
+ }
+ set('splitNote','Complete runs contribute '+signed(c.complete_ua)+' µA. '+
+  (c.rate_ua==null?'Splitting rate and charge requires complete runs on both sides.':'The rate and charge terms split their interaction equally.')+
+  ' Marker windows include concurrent work. Adding pulse families or background would count it twice.');
+}
+function showNavigator(r){
+ selected=null;
+ setDomain();
+ el('navigator').hidden=!r.marker;
+ el('journal').open=false;
+ const menu=el('run'), runs=r.operation_preview??[];
+ menu.replaceChildren();
+ const option=(label,value)=>{
+  const node=document.createElement('option');node.textContent=label;node.value=value;menu.append(node);
+ };
+ option('Full recording','');
+ for(const [i,event] of runs.entries()){
+  const peak=r.marker[event.side].max_operation;
+  const highest=event.complete&&event.start_s===peak?.start_s;
+  const state=event.complete?(highest?' · Highest':''):' · Clipped';
+  option(names[sides.indexOf(event.side)]+' #'+event.index+state,i);
+ }
+ menu.value='';menu.disabled=!runs.length;
+ set('runInfo','');
+ if(!r.marker)return;
+ const total=sides.reduce((n,s)=>n+r.marker[s].complete_count+r.marker[s].incomplete_count,0);
+ set('runs',!total?'No marker high runs recorded.':!runs.length?'No operation preview in this report.':
+  runs.length+' of '+total+' runs. '+(total>runs.length?'First 20, highest complete charge and last run per trace. ':'')+
+  'Select a run to focus on nearby time bins. Indices restart on each trace.');
+}
+el('run').onchange=()=>{
+ selected=report.operation_preview?.[el('run').value];
+ setDomain();
+ el('runInfo').classList.toggle('clipped',!!selected&&!selected.complete);
+ if(!selected){
+  set('runInfo','');cursor=0;
+ }else{
+  const e=selected, clip=[e.clipped_start?'start':'',e.clipped_end?'end':''].filter(Boolean).join(' and ');
+  const state=e.complete?'Complete':'Clipped '+clip;
+  set('runInfo',state+' · '+e.start_s+' → '+e.end_s+' s · '+duration(e.duration_s)+' · '+fmt(e.charge_uc)+' µC measured');
+  cursor=nearest(e.start_s);
+ }
+ overview();
+};
 function showMarker(m){
  el('marker').hidden=!m;
  el('operations').replaceChildren();
@@ -226,7 +384,6 @@ function showMarker(m){
  const delta=m.delta_mean_charge_uc;
  const formatCharge=decisionFormat(delta,m.budget_uc,signed);
  set('markerDelta',delta==null?'No per-operation comparison':formatCharge(delta)+' µC / operation');
- const duration=s=>s>=1?fmt(s)+' s':width(s*1e6);
  const traces=[m.before,m.after];
  for(const [label,key,format] of [
   ['Mean charge','mean_charge_uc',v=>fmt(v)+' µC'],
@@ -248,7 +405,6 @@ function showMarker(m){
  if(traces.some(s=>s.max_operation!==undefined)){
   const peaks=traces.map(s=>s.max_operation);
   row('operations',['Highest charge',...peaks.map(p=>p?fmt(p.charge_uc)+' µC':'—')]);
-  const elapsed=t=>String(Number(t.toPrecision(12)));
   row('operations',['Start → end (s)',...peaks.map(p=>p?elapsed(p.start_s)+' → '+elapsed(p.end_s):'—')]);
  }
  traces.forEach((s,i)=>{
@@ -283,14 +439,18 @@ function load(r){
  set('bm',fmt(b.mean_ua)+' µA');set('am',fmt(a.mean_ua)+' µA');
  set('bn',b.name);set('an',a.name);el('bn').title=b.name;el('an').title=a.name;
  for(const id of ['warnings','events','stats','sums'])el(id).replaceChildren();
- el('notice').hidden=!r.warnings?.length;
- for(const warning of r.warnings??[]){
-  const li=document.createElement('li');li.textContent=warning;el('warnings').append(li);
- }
+ showDecision(r);
+ showBreakdown(r.marker);
+ showNavigator(r);
  for(const [title,k,unit] of [['Samples','samples',''],['Duration','duration_s',' s'],['Interval','interval_us',' µs'],['Floor','floor_ua',' µA'],['Threshold','threshold_ua',' µA'],['Peak','peak_ua',' µA']]){
   row('stats',[title,...[b,a].map(t=>k==='samples'?t.samples.toLocaleString('en-US'):fmt(t[k])+unit)]);
  }
  showMarker(r.marker);
+ if(r.marker?.current_change){
+  for(const [label,key] of [['Complete charge','complete_charge_uc'],['Clipped charge','incomplete_charge_uc']]){
+   row('operations',[label,...sides.map(s=>r.marker[s][key]==null?'—':fmt(r.marker[s][key])+' µC')]);
+  }
+ }
  el('empty').hidden=!!groups.length;
  groups.forEach((g,i)=>{
   const tr=row('events',['',period(g),fmt(g.before_ua),fmt(g.after_ua),signed(g.delta_ua)]);
@@ -300,15 +460,11 @@ function load(r){
    const sub=document.createElement('small'),n=g[side+'_count'];
    sub.textContent=fmt(n)+(n===1?' pulse':' pulses');tr.cells[j+2].append(sub);
   });
-  tr.onclick=()=>select(i);
+  tr.onclick=()=>{showNavigator(report);select(i)};
  });
  for(const [title,key,delta] of [['Background','background_ua',a.background_ua-b.background_ua],['Total','mean_ua',r.delta_ua]]){
   row('sums',[title,fmt(b[key]),fmt(a[key]),signed(delta)]).cells[0].colSpan=2;
  }
- points=[...new Set(sides.flatMap(s=>(r[s].overview??[]).map(p=>p[0])))].sort((x,y)=>x-y);
- el('overview').setAttribute('aria-valuemin',0);
- el('overview').setAttribute('aria-valuemax',Math.max(0,points.length-1));
- el('overview').tabIndex=points.length?0:-1;
  select(0);return true;
 }
 function select(i){
@@ -328,12 +484,40 @@ function select(i){
   windows.forEach((w,j)=>{
    const tr=row('windows',[names[j],...(w?[fmt(w.start_s)+' s',width((w.end_s-w.start_s)*1e6),fmt(w.charge_uc)+' µC']:['No matching pulse'])]);
    if(!w)tr.cells[1].colSpan=3;
+   else if(w.truncated||!w.samples?.length){
+    const note=document.createElement('small');
+    note.textContent=w.samples?.length?'Start truncated':'No samples';
+    tr.cells[0].append(note);
+   }
    tr.cells[0].className=sides[j];
   });
   if(windows.some(w=>w?.truncated))el('context').append(' Window truncated. Charge covers the full event.');
   cursor=nearest((windows[1]??windows[0])?.start_s??0);
  }else cursor=0;
  render();
+}
+// Zoom the existing bins without inventing raw samples or pairing GPIO runs.
+function setDomain(){
+ let start=0,end=Math.max(report.before.duration_s,report.after.duration_s);
+ if(selected){
+  const trace=report[selected.side];
+  const margin=4*trace.duration_s/(trace.overview?.length||1);
+  start=Math.max(0,selected.start_s-margin);
+  end=Math.min(end,selected.end_s+margin);
+ }
+ domain={start,end};
+ const times=sides.flatMap(s=>(report[s].overview??[]).map(p=>p[0]));
+ if(selected)times.push(start,selected.start_s);
+ points=[...new Set(times.filter(t=>t>=start&&t<=end))].sort((x,y)=>x-y);
+ el('overview').setAttribute('aria-valuemin',0);
+ el('overview').setAttribute('aria-valuemax',Math.max(0,points.length-1));
+ el('overview').tabIndex=points.length?0:-1;
+ const missing=[];
+ sides.forEach((s,i)=>{
+  if(!report[s].overview?.length)missing.push(names[i]+': no samples.');
+  else if(report[s].duration_s<end)missing.push(names[i]+': no data after '+elapsed(report[s].duration_s)+' s.');
+ });
+ el('missing').hidden=!missing.length;set('missing',missing.join(' '));
 }
 function nearest(t){
  let i=0;while(i+1<points.length&&points[i+1]<=t)i++;
@@ -354,11 +538,11 @@ function overview(){
  el('mean').setAttribute('aria-pressed',mean);el('range').setAttribute('aria-pressed',!mean);
  axis=plot('overview',data,points[cursor]);
  const time=points[cursor];
- set('time',time==null?'':fmt(time)+' s');
+ set('time',time==null?'':elapsed(time)+' s');
  data.forEach((a,j)=>{
   let p;
   if(time<report[sides[j]].duration_s)for(const bin of a){if(bin[0]>time)break;p=bin}
-  set(j?'ar':'br',names[j]+' '+(!p?'—':(mean?fmt(p[3]):fmt(p[1])+'…'+fmt(p[2]))+' µA'));
+  set(j?'ar':'br',names[j]+' '+(!p?'No data':(mean?fmt(p[3]):fmt(p[1])+'…'+fmt(p[2]))+' µA'));
  });
  el('overview').setAttribute('aria-valuenow',cursor);
  el('overview').setAttribute('aria-valuetext',['time','br','ar'].map(id=>el(id).textContent).join(', '));
@@ -374,32 +558,47 @@ function plot(id,data,mark){
  const line=(x,y,u,v,color,width=1)=>{
   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
  };
- const all=data.flat();
+ const all=raw||!selected?data.flat():data.flatMap((bins,j)=>
+  bins.filter((bin,i)=>bin[0]<domain.end&&(bins[i+1]?.[0]??report[sides[j]].duration_s)>domain.start));
  if(!all.length){label('No samples available',w/2,h/2);return null}
- const start=raw?Math.min(...all.map(p=>p[0])):0;
- const end=raw?Math.max(...all.map(p=>p[0])):Math.max(report.before.duration_s,report.after.duration_s);
+ const start=raw?Math.min(0,...all.map(p=>p[0])):domain.start;
+ const end=raw?Math.max(...all.map(p=>p[0])):domain.end;
  const span=end-start||1,x=t=>left+(t-start)/span*(right-left);
  const avg=!raw&&mean;
  const lo=Math.min(0,...all.map(p=>p[avg?3:1])),hi=Math.max(0,...all.map(p=>p[avg?3:2]));
  const scale=Math.max(-lo,hi)>=1000?1000:1;
  const tick=n=>Number(n.toPrecision(3)).toString();
- const ticks=w<380?3:w<470?4:w<800?6:10;
+ const ticks=w<380?2:w<470?3:w<800?5:10;
  for(let i=0;i<=ticks*5;i++){
   const f=i/(ticks*5),u=left+f*(right-left);
   line(u,top,u,bottom,i%5?'#111d22':'#243139');
-  if(!(i%5))label(tick(start+span*f)+(raw?' ms':' s'),u,h-9);
+  const t=start+span*f;
+  if(!(i%5))label((!raw&&selected?Number(t.toPrecision(6)):tick(t))+(raw?' ms':' s'),u,h-9,undefined,f===1?'right':f===0?'left':'center');
  }
  const height=(bottom-top)/2;
  data.forEach((a,j)=>{
   const base=top+j*height, color=colors[j],y=n=>base+height-11-(n-lo)/(hi-lo||1)*(height-30);
   label(names[j],left-9,base+10,color,'right');
-  if(!a.length){label('No samples',w/2,base+height/2);return}
+  const last=raw?a.at(-1)?.[0]:report[sides[j]].duration_s;
+  if(!a.length||last<=start){label('No samples',w/2,base+height/2);return}
+  const band=(from,to,color)=>{
+   const u=Math.max(left,Math.min(right-2,x(from)));
+   ctx.fillStyle=color;ctx.fillRect(u,base,Math.max(2,Math.min(right,x(to))-u),height);
+  };
+  if(last<end)band(last,end,'#382c21');
+  if(raw&&a[0][0]>start)band(start,a[0][0],'#382c21');
+  if(!raw&&selected?.side===sides[j]){
+   band(selected.start_s,selected.end_s,selected.complete?'#19463c':'#633f20');
+   line(x(selected.start_s),base,x(selected.start_s),base+height,selected.complete?'#78edc1':'#ffc174',2);
+  }
   for(let k=0;k<=4;k++){
    const v=lo+(hi-lo||1)*k/4;
    line(left,y(v),right,y(v),'#1f2d34');
    if(k===0||k===4)label(tick(v/scale),left-9,y(v)+4,'#a2b4bc','right');
   }
   label(scale===1?'µA':'mA',left-9,base+height/2+7,'#a2b4bc','right');
+  ctx.save();
+  ctx.beginPath();ctx.rect(left,base,right-left,height);ctx.clip();
   ctx.beginPath();
   a.forEach(([t,min,max,m],i)=>{
    const u=x(t),v=y(m),next=x(a[i+1]?.[0]??(raw?t:report[sides[j]].duration_s));
@@ -407,21 +606,22 @@ function plot(id,data,mark){
    if(!raw&&!avg){ctx.lineTo(u,y(min));ctx.lineTo(u,y(max))}
    ctx.lineTo(u,v);ctx.lineTo(next,v);
   });
-  ctx.strokeStyle=color;ctx.lineWidth=1.65;ctx.lineJoin='round';ctx.stroke();
+  ctx.strokeStyle=color;ctx.lineWidth=1.65;ctx.lineJoin='round';ctx.stroke();ctx.restore();
  });
  if(raw)mark=start<=0&&end>=0?0:null;
  if(mark!=null){
   const u=x(mark);ctx.setLineDash([4,4]);line(u,top,u,bottom,'#78edc1');
   ctx.fillStyle='#78edc1';ctx.beginPath();ctx.moveTo(u-5,4);ctx.lineTo(u+5,4);ctx.lineTo(u,11);ctx.fill();
  }
- return {left,right,end};
+ return {left,right,start,end};
 }
 el('mean').onclick=()=>{mean=true;overview()};
 el('range').onclick=()=>{mean=false;overview()};
 function point(e){
  if(!axis)return;
- const px=e.clientX-el('overview').getBoundingClientRect().left;
- const i=nearest((px-axis.left)/(axis.right-axis.left)*axis.end);
+ const canvas=el('overview'),box=canvas.getBoundingClientRect();
+ const px=(e.clientX-box.left)*canvas.clientWidth/box.width;
+ const i=nearest(axis.start+(px-axis.left)/(axis.right-axis.left)*(axis.end-axis.start));
  if(cursor!==i){cursor=i;overview()}
 }
 el('overview').onpointermove=point;el('overview').onpointerdown=point;
