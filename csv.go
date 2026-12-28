@@ -103,18 +103,50 @@ func header(line []byte, marker string) (columns, error) {
 	return columns{}, errors.New("expected Time or Timestamp with s/ms/us/ns and Current with A/mA/uA/nA, e.g. Timestamp(ms),Current(µA)")
 }
 
-func (c columns) normalize(s string) string {
-	s = strings.TrimSpace(s)
+// normalize operates on disposable scanner or CSV field buffers. The digest
+// already includes the original bytes, including any decimal commas.
+func (c columns) normalize(s []byte) []byte {
+	s = bytes.TrimSpace(s)
 	if c.sep != ',' {
-		s = strings.ReplaceAll(s, ",", ".")
+		for i, b := range s {
+			if b == ',' {
+				s[i] = '.'
+			}
+		}
 	}
 	return s
 }
 
-func number(s string, scale float64) (float64, error) {
-	n, err := strconv.ParseFloat(s, 64)
+// For short unsigned decimals both the integer digits and the divisor fit
+// exactly in float64. A single division rounds once, as in ParseFloat.
+// Delegate signs, exponents, long decimals and invalid syntax to strconv.
+func number(s []byte, scale float64) (float64, error) {
+	if len(s) > 0 && len(s) <= 15 && s[0] >= '0' && s[0] <= '9' {
+		var digits int64
+		divisor := int64(1)
+		point := false
+		for _, b := range s {
+			if b == '.' && !point {
+				point = true
+				continue
+			}
+			if b < '0' || b > '9' {
+				return parseNumber(s, scale)
+			}
+			digits = digits*10 + int64(b-'0')
+			if point {
+				divisor *= 10
+			}
+		}
+		return float64(digits) / float64(divisor) * scale, nil
+	}
+	return parseNumber(s, scale)
+}
+
+func parseNumber(s []byte, scale float64) (float64, error) {
+	n, err := strconv.ParseFloat(string(s), 64)
 	n *= scale
-	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || strings.ContainsAny(s, "_xX") {
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || bytes.ContainsAny(s, "_xX") {
 		return 0, fmt.Errorf("invalid numeric value %.48q", s)
 	}
 	return n, nil
@@ -124,11 +156,11 @@ func number(s string, scale float64) (float64, error) {
 // can lose significant fractional digits when rounded to float64.
 type timestamp struct {
 	value, scale float64
-	text         string
+	text         []byte // valid only until the next Scan
 }
 
 func (c columns) parse(line []byte) (timestamp, float64, bool, error) {
-	var a, b, bit string
+	var a, b, bit []byte
 	if bytes.IndexByte(line, '"') != -1 {
 		fields, err := splitRecord(line, c.sep)
 		if err != nil {
@@ -137,27 +169,32 @@ func (c columns) parse(line []byte) (timestamp, float64, bool, error) {
 		if len(fields) != c.count {
 			return timestamp{}, 0, false, csv.ErrFieldCount
 		}
-		a, b = fields[c.time], fields[c.current]
+		a, b = []byte(fields[c.time]), []byte(fields[c.current])
 		if c.marker >= 0 {
-			bit = fields[c.marker]
+			bit = []byte(fields[c.marker])
 		}
 	} else {
 		// Avoid allocating an array of all digital channels for every sample.
-		for i := 0; i < c.count; i++ {
-			field, rest, more := bytes.Cut(line, []byte{c.sep})
-			if more != (i+1 < c.count) {
-				return timestamp{}, 0, false, csv.ErrFieldCount
+		start, i := 0, 0
+		for end := 0; end <= len(line); end++ {
+			if end < len(line) && line[end] != c.sep {
+				continue
 			}
+			field := line[start:end]
 			if i == c.time {
-				a = string(field)
+				a = field
 			}
 			if i == c.current {
-				b = string(field)
+				b = field
 			}
 			if i == c.marker {
-				bit = string(field)
+				bit = field
 			}
-			line = rest
+			start = end + 1
+			i++
+		}
+		if i != c.count {
+			return timestamp{}, 0, false, csv.ErrFieldCount
 		}
 	}
 	a = c.normalize(a)
@@ -173,18 +210,55 @@ func (c columns) parse(line []byte) (timestamp, float64, bool, error) {
 		return timestamp{}, 0, false, errors.New("current exceeds supported magnitude (1 MA)")
 	}
 	if c.marker >= 0 {
-		bit = strings.TrimSpace(bit)
-		if bit != "0" && bit != "1" {
+		bit = bytes.TrimSpace(bit)
+		if len(bit) != 1 || (bit[0] != '0' && bit[0] != '1') {
 			return timestamp{}, 0, false, fmt.Errorf("marker column %d: expected 0 or 1, got %.48q", c.marker+1, bit)
 		}
 	}
-	return timestamp{t, c.timeScale, a}, u, bit == "1", nil
+	return timestamp{t, c.timeScale, a}, u, len(bit) == 1 && bit[0] == '1', nil
+}
+
+// These exports have no unit labels. Require explicit confirmation via
+// Options.Keysight and match the observed single-channel layout exactly.
+func keysightHeader(s *bufio.Scanner) (float64, error) {
+	var period float64
+	for row := 1; row <= 4; row++ {
+		if !s.Scan() {
+			if err := s.Err(); err != nil {
+				return 0, fmt.Errorf("line %d: %w", row, err)
+			}
+			return 0, fmt.Errorf("line %d: incomplete Keysight 14585A header", row)
+		}
+		line := strings.TrimSpace(s.Text())
+		switch row {
+		case 1:
+			if strings.TrimPrefix(line, "\ufeff") != "14585A Exported Waveform" {
+				return 0, errors.New("line 1: expected 14585A Exported Waveform")
+			}
+		case 2:
+			value, ok := strings.CutPrefix(line, "Sampling Period:")
+			n, err := number([]byte(strings.TrimSpace(value)), 1)
+			if !ok || err != nil || n <= 0 {
+				return 0, errors.New("line 2: expected positive finite Sampling Period in seconds")
+			}
+			period = n
+		case 3:
+			if date, ok := strings.CutPrefix(line, "Date:"); !ok || strings.TrimSpace(date) == "" {
+				return 0, errors.New("line 3: expected Date metadata")
+			}
+		case 4:
+			if line != "Time,File1 Instrument A Channel 2 Current Avg" {
+				return 0, errors.New("line 4: expected only Time and File1 Instrument A Channel 2 Current Avg")
+			}
+		}
+	}
+	return period, nil
 }
 
 // scan presents elapsed seconds, microamps, preceding interval in seconds, marker level and source timestamp.
 // Subtract raw timestamps before scaling so equal ticks have equal weights
 // even late in the recording.
-func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, bool, timestamp) error) ([]byte, error) {
+func scan(f io.ReadSeeker, opts Options, visit func(float64, float64, float64, bool, timestamp) error) ([]byte, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
@@ -193,6 +267,16 @@ func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, 
 	var c columns
 	var origin, prev, prevRaw float64
 	var row, n int
+	var period float64
+	if opts.Keysight {
+		var err error
+		period, err = keysightHeader(s)
+		if err != nil {
+			return nil, err
+		}
+		row = 4
+		c = columns{sep: ',', count: 2, time: 0, current: 1, marker: -1, timeScale: 1, currentScale: 1e6}
+	}
 	for s.Scan() {
 		row++
 		line := s.Bytes()
@@ -201,7 +285,7 @@ func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, 
 		}
 		if c.count == 0 {
 			var err error
-			c, err = header(line, marker)
+			c, err = header(line, opts.Marker)
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %w", row, err)
 			}
@@ -220,6 +304,9 @@ func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, 
 		t = (t - origin) * c.timeScale
 		if n > 0 && t <= prev {
 			return nil, fmt.Errorf("line %d: timestamps must increase strictly; check export precision", row)
+		}
+		if period > 0 && n > 0 && (interval < period-period*1e-6 || interval > period+period*1e-6) {
+			return nil, fmt.Errorf("line %d: interval %g s disagrees with Sampling Period %g s", row, interval, period)
 		}
 		if t > 1e9 {
 			return nil, fmt.Errorf("line %d: duration exceeds 1e9 seconds", row)

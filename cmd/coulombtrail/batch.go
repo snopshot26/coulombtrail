@@ -29,6 +29,7 @@ func summarize(deltas []float64) deltaStats {
 }
 
 type batchReport struct {
+	Keysight         bool             `json:"keysight,omitempty"`
 	GroupByAmplitude bool             `json:"group_by_amplitude,omitempty"`
 	Schema           int              `json:"schema"`
 	Status           string           `json:"status"`
@@ -122,6 +123,7 @@ func readBatch(manifest string, opts trail.Options, output string, resamples int
 
 	report := &batchReport{Schema: 1, Status: "compared", BudgetUA: opts.BudgetUA, ThresholdUA: opts.ThresholdUA}
 	report.GroupByAmplitude = opts.GroupByAmplitude
+	report.Keysight = opts.Keysight
 	dir, _ := filepath.Split(manifest)
 	var currents, charges []float64
 	for {
@@ -228,6 +230,9 @@ func batch(manifest string, opts trail.Options, output string, resamples int, ou
 func (r *batchReport) writeText(out io.Writer) error {
 	w := bufio.NewWriter(out)
 	fmt.Fprintf(w, "%s  %d pairs  (after − before)\n", r.Status, r.PairCount)
+	if r.Keysight {
+		fmt.Fprintln(w, keysightUnits)
+	}
 	if r.GroupByAmplitude {
 		fmt.Fprintln(w, "Pulse grouping uses width and mean excess amplitude.")
 	}

@@ -15,16 +15,19 @@ import (
 	trail "github.com/snopshot26/coulombtrail"
 )
 
+const keysightUnits = "Keysight 14585A Channel 2 input in seconds and amperes."
+
 const usage = `Usage:
   coulombtrail demo [-out demo]
-  coulombtrail compare [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
-  coulombtrail batch [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-marker D0 [-budget-uc N]] [-bootstrap N] [-json path|-] pairs.csv
+  coulombtrail compare [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
+  coulombtrail batch [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N]] [-bootstrap N] [-json path|-] pairs.csv
 
 Batch expects a before,after header and at least two distinct pairs.
 Paths are relative to the manifest. Every pair must meet the limits.
 With 10+ independent pairs, -bootstrap adds descriptive 95% intervals
 for mean changes (1000–100000 resamples, at most 10000000 pair draws).
 
+Use -keysight to confirm 14585A Channel 2 inputs in seconds and amperes (no marker).
 Use -group-by-amplitude to distinguish similar widths by mean excess current.
 Use -marker with the name of an active-high 0/1 column in both captures.
 Optional checks with -marker for compare and batch request review on mismatch.
@@ -175,6 +178,7 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	operationBudget := flags.Float64("budget-uc", 0, "maximum mean charge increase per operation")
 	threshold := flags.Float64("threshold-ua", 0, "absolute event threshold")
 	var opts trail.Options
+	flags.BoolVar(&opts.Keysight, "keysight", false, "confirm 14585A Channel 2 waveform units of seconds and amperes")
 	flags.BoolVar(&opts.GroupByAmplitude, "group-by-amplitude", false, "also group pulses by mean excess current")
 	flags.Func("marker", "active-high operation column", func(name string) error {
 		if name == "" {
@@ -280,6 +284,9 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 				printLimit(out, "Mean current", "µA", &r.DeltaUA, *r.BudgetUA)
 			}
 			printMarker(out, r.Marker)
+		}
+		if r.Keysight {
+			fmt.Fprintln(out, keysightUnits)
 		}
 		if r.GroupByAmplitude {
 			fmt.Fprintln(out, "Pulse grouping uses width and mean excess amplitude. Matches do not identify sources.")

@@ -1,31 +1,41 @@
 <button id="ct-open" type="button">Compare CSVs</button>
 <dialog id="ct-dialog" aria-labelledby="ct-title">
 <style>
-#ct-dialog{box-sizing:border-box;background:#111c20;color:#e4eee8;border:1px solid #627879;border-radius:15px;padding:clamp(16px,4vw,32px);width:min(94vw,510px);font:15px/1.5 system-ui;text-align:left;letter-spacing:normal;text-transform:none}
+#ct-dialog{box-sizing:border-box;background:#111c20;color:#e4eee8;border:1px solid #627879;border-radius:15px;padding:clamp(16px,4vw,32px);padding-bottom:0;scroll-padding-bottom:90px;width:min(94vw,510px);font:15px/1.5 system-ui;text-align:left;letter-spacing:normal;text-transform:none}
 #ct-dialog::backdrop{background:#08121bc7}
 #ct-dialog h2{font:650 24px/1.25 system-ui;color:white;margin:0}
 #ct-dialog p{font-size:14px;color:#c2cccc;margin:.8em 0}
-#ct-dialog form{display:grid;gap:14px}
+#ct-dialog form,#ct-dialog fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#ct-dialog fieldset{margin:0;padding:0;border:0;min-width:0}
 #ct-dialog label{display:grid;gap:4px;color:#b2d6ce;font:500 14px system-ui}
 #ct-dialog input{font:14px system-ui;max-width:100%;box-sizing:border-box;width:100%;border:1px solid #456361;color:white;background:#102527;border-radius:6px;padding:10px}
 #ct-dialog summary{cursor:pointer;color:#a6efca}
 #ct-dialog details[open]{display:grid;gap:10px}
 #ct-dialog details label{margin-top:10px}
 #ct-dialog label.levels{display:flex;align-items:center;gap:8px}
-#ct-dialog input[type=checkbox]{width:auto;accent-color:#a6efca}
+#ct-dialog input[type=checkbox]{width:18px;height:18px;flex:none;margin:0;accent-color:#a6efca}
+#ct-dialog .actions{position:sticky;bottom:0;background:#111c20;border-top:1px solid #456361;padding:12px 0;display:flex;flex-wrap:wrap;gap:8px}
+#ct-dialog .actions button{flex:1}
 #ct-dialog a{color:#9af0d7;text-decoration:underline}
 #ct-dialog button{cursor:pointer;padding:10px 16px;background:transparent;border:1px solid #627879;border-radius:7px;color:white;font:600 14px system-ui}
 #ct-dialog button[type=submit]{background:#a6efca;color:#061910}
 #ct-dialog button:disabled{opacity:.6;cursor:wait}
-#ct-dialog output{white-space:normal;overflow-wrap:anywhere;color:#ffd5a7}
+#ct-dialog output{width:100%;max-height:25vh;overflow:auto;white-space:normal;overflow-wrap:anywhere;color:#ffd5a7}
+#ct-dialog output:empty{display:none}
+@media(max-width:510px){#ct-dialog input{font-size:16px}#ct-dialog h2{font-size:20px}}
 </style>
 <h2 id="ct-title">Compare two recordings</h2>
-<p>The analyzer runs locally in this tab. Use two CSVs from the same test, with columns like <code>Timestamp (ms),Current (µA)</code>. The files are read in chunks. Cancel at any time.</p>
+<p>Choose two CSVs from the same test. Analysis runs locally in this tab. Include units in the headers, e.g. <code>Timestamp (ms),Current (µA)</code>, or confirm Keysight units below.</p>
 <p><a href="sample.zip" download>Download a sample pair</a> · <a href="https://github.com/snopshot26/coulombtrail/blob/main/USAGE.md">Accepted formats</a></p>
 <form id="ct-form">
 <label>Before<input name="before" type="file" accept=".csv,.tsv,.txt" required></label>
 <label>After<input name="after" type="file" accept=".csv,.tsv,.txt" required></label>
+<div>
+<label class="levels"><input name="keysight" type="checkbox" autocomplete="off" aria-describedby="ct-units">I confirm both Keysight 14585A files use seconds and amperes.</label>
+<small id="ct-units">Channel 2 Current Avg only. Check the instrument settings. These files omit units and have no operation marker.</small>
+</div>
 <label>Allowed increase in mean current (µA, optional)<input name="budget" type="number" step="any" placeholder="No limit"></label>
+<fieldset name="markers" aria-label="Operation marker settings">
 <label>Operation marker column (optional)
 <input name="marker" type="text" spellcheck="false" autocapitalize="off" placeholder="D0" aria-describedby="ct-marker-help">
 <small id="ct-marker-help">Use the exact header from both files. 1 marks active time and 0 marks rest. Try D0 with the sample pair.</small></label>
@@ -38,9 +48,10 @@
 <label>Minimum duration (µs)<input name="lower" type="number" step="any" min="0" placeholder="900"></label>
 <label>Maximum duration (µs)<input name="upper" type="number" step="any" min="0" placeholder="1100"></label>
 </details>
+</fieldset>
 <label class="levels"><input name="amplitude" type="checkbox">Group pulses by width and amplitude</label>
-<output aria-live="polite"></output>
-<div><button type="submit">Analyze</button> <button type="button" id="ct-stop">Cancel</button></div>
+<div class="actions"><output aria-live="polite"></output>
+<button type="submit">Analyze</button> <button type="button" id="ct-stop">Cancel</button></div>
 </form>
 </dialog>
 <script>
@@ -61,19 +72,33 @@
   };
   document.getElementById("ct-stop").onclick = () => dialog.close();
   dialog.addEventListener("close",stop);
+  const fields = form.elements;
+  let pairSelected = false;
+  form.oninput = event => {
+    stop();
+    note.textContent = "";
+    // Confirm units for each new pair. Disabled marker inputs retain their
+    // values for the next ordinary CSV comparison without blocking validation.
+    if (event.target.type === "file") {
+      if (pairSelected) fields.keysight.checked = false;
+      pairSelected = fields.before.files.length > 0 && fields.after.files.length > 0;
+    }
+    fields.markers.disabled = fields.markers.hidden = fields.keysight.checked;
+  };
   form.onsubmit = event => {
     event.preventDefault();
-    const before = form.elements.before.files[0];
-    const after = form.elements.after.files[0];
+    const before = fields.before.files[0];
+    const after = fields.after.files[0];
     const limit = input => input.value === "" ? null : input.valueAsNumber;
-    const budget = limit(form.elements.budget);
-    const budgetUC = limit(form.elements.budgetUC);
-    const amplitude = form.elements.amplitude.checked;
-    const marker = form.elements.marker.value.trim();
+    const budget = limit(fields.budget);
+    const keysight = fields.keysight.checked;
+    const budgetUC = keysight ? null : limit(fields.budgetUC);
+    const amplitude = fields.amplitude.checked;
+    const marker = keysight ? "" : fields.marker.value.trim();
     const checks = {
-      expect_operations: limit(form.elements.expected),
-      min_operation_us: limit(form.elements.lower),
-      max_operation_us: limit(form.elements.upper)
+      expect_operations: keysight ? null : limit(fields.expected),
+      min_operation_us: keysight ? null : limit(fields.lower),
+      max_operation_us: keysight ? null : limit(fields.upper)
     };
     const count = checks.expect_operations;
     const min = checks.min_operation_us, max = checks.max_operation_us;
@@ -88,7 +113,7 @@
     }
     if ((budgetUC !== null || Object.values(checks).some(x => x !== null)) && !marker) {
       note.textContent = "Enter a marker column for operation checks.";
-      form.elements.marker.focus();
+      fields.marker.focus();
       return;
     }
     note.textContent = "Comparing both captures on this device…";
@@ -110,7 +135,8 @@
             ? report?.marker?.column === marker && report.marker.budget_uc === budgetUC
               && Object.entries(checks).every(([k,v]) => (report.marker[k] ?? null) === v)
             : report?.marker === undefined;
-          if (!markerMatches || report?.budget_ua !== budget || (report?.group_by_amplitude ?? false) !== amplitude) {
+          if (!markerMatches || report?.budget_ua !== budget || (report?.group_by_amplitude ?? false) !== amplitude ||
+              (report?.keysight === undefined ? false : report.keysight) !== keysight) {
             note.textContent = "The analyzer returned different comparison settings. Reload this page and try again.";
             return;
           }
@@ -123,7 +149,7 @@
         stop();
         note.textContent = "Could not run the analyzer. Reload this page or try the CLI.";
       };
-      job.postMessage({before,after,budget,marker,budgetUC,amplitude,checks});
+      job.postMessage({before,after,budget,marker,budgetUC,amplitude,checks,keysight});
     } catch (error) {
       stop();
       note.textContent = error.message;

@@ -27,6 +27,7 @@ h1,h2,p{margin:0}
 h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.9px}
 h2{font-size:17px;font-weight:620;letter-spacing:-.3px}
 .intro{margin:26px 0 14px}
+#keysight{margin-bottom:14px}
 p,small,.muted,summary{color:var(--muted)}
 small{font-size:12px}
 .status,.label,.tag{font:600 11px/1.5 var(--mono);letter-spacing:1px;color:var(--muted)}
@@ -86,6 +87,16 @@ footer{padding:4px 0 28px}
 @media(max-width:940px){.split{grid-template-columns:1fr;gap:0}.metric{padding:0 12px}.help{width:100%}}
 @media(max-width:750px){.summary{grid-template-columns:1fr 1fr;padding:0}.metric{padding:12px}.metric:nth-child(3){border-left:none}.metric:nth-child(n+3){border-top:1px solid var(--line)}.metric:last-child strong{line-height:1.75}.pad{padding:14px}.bar{gap:14px}.tools{gap:6px}.tools>button{padding:9px 10px}.intro{margin-top:18px}.reading{padding:10px 14px}.key{gap:10px}table{font-size:12px}th,td{padding:9px 4px}tr>*:first-child{padding-left:12px}tr>*:last-child{padding-right:12px}.label{font-size:10px}#events button{padding:7px 5px}}
 @media(max-width:420px){.metric strong{font-size:19px}.metric:last-child strong{font-size:16px}.tools>button{font-size:12px;padding:8px}.summary small{font-size:11px}.detail table{table-layout:fixed}.detail td{font-size:11px}}
+/* Stack each period under its family so small screens can show whole values. */
+@media(max-width:480px){
+ .families tr{display:grid;grid-template-columns:22% 25% 25% 28%;align-items:center;border-bottom:1px solid var(--line);padding:9px 5px;row-gap:3px}
+ .families tr>*{border:0;padding:0 1px;font-size:clamp(11px,3vw,12px)}
+ .families :is(thead,tbody) tr>:nth-child(2){grid-area:2/1;text-align:left;color:var(--muted)}
+ .families :is(thead,tbody) tr>:nth-child(n+3){grid-row:1/3}
+ #events button{white-space:nowrap;min-width:44px}
+ #events small{font-size:11px;letter-spacing:normal}
+}
+@media(max-width:360px){.families td{letter-spacing:-.4px}}
 </style>
 </head>
 <body>
@@ -98,6 +109,7 @@ footer{padding:4px 0 28px}
 <p role="alert" id="error" hidden></p>
 <div id="view" hidden>
 <div class="row intro"><h1>Current comparison</h1><span id="gate" class="status" role="status"></span></div>
+<p id="keysight" hidden>Keysight 14585A · Channel 2 Current Avg. Both files omit units. The operator confirmed seconds and amperes.</p>
 <section class="panel summary" aria-label="Mean current summary">
 <div class="metric"><span class="label">Mean change</span><strong id="change"></strong><small>After − before</small></div>
 <div class="metric"><span class="label before">Before</span><strong id="bm"></strong><small id="bn"></small></div>
@@ -126,7 +138,7 @@ footer{padding:4px 0 28px}
 <div class="split">
 <section class="panel">
 <div class="pad"><div class="row"><h2>Event families</h2><span class="label">Mean µA</span></div><p>Select a family to inspect its first pulse.</p></div>
-<table aria-label="Mean current contributions in microamps">
+<table class="families" aria-label="Mean current contributions in microamps">
 <thead><tr><th>Family</th><th>Period</th><th class="before">Before</th><th class="after">After</th><th>Change</th></tr></thead>
 <tbody id="events"></tbody><tfoot id="sums"></tfoot>
 </table>
@@ -164,6 +176,7 @@ function validate(r){
  const samples=(a,n)=>Array.isArray(a)&&a.every(p=>Array.isArray(p)&&p.length===n&&p.every(finite));
  if(r?.schema!==1||!['pass','fail','compared','review'].includes(r.status)||!nums(r,['delta_ua','extra_uc_per_hour'])||
  !(r.budget_ua===null||finite(r.budget_ua))||!Array.isArray(r.groups??[])||!Array.isArray(r.warnings??[]))return false;
+ if((r.keysight!==undefined&&typeof r.keysight!=='boolean')||(r.keysight&&r.marker!=null))return false;
  if(r.marker!=null){
   const m=r.marker;
   if(m.budget_uc!=null&&!finite(m.budget_uc))return false;
@@ -256,6 +269,7 @@ function load(r){
  const b=r.before,a=r.after,groups=r.groups??[];
  el('error').hidden=true;el('export').disabled=false;
  el('view').hidden=false;el('reset').hidden=!initial||r===initial;
+ el('keysight').hidden=!r.keysight;
  el('gate').dataset.state=r.status;
  const decision=decisionFormat(r.delta_ua,r.budget_ua,signed);
  const limits=[];
@@ -274,7 +288,7 @@ function load(r){
   const li=document.createElement('li');li.textContent=warning;el('warnings').append(li);
  }
  for(const [title,k,unit] of [['Samples','samples',''],['Duration','duration_s',' s'],['Interval','interval_us',' µs'],['Floor','floor_ua',' µA'],['Threshold','threshold_ua',' µA'],['Peak','peak_ua',' µA']]){
-  row('stats',[title,...[b,a].map(t=>fmt(t[k])+unit)]);
+  row('stats',[title,...[b,a].map(t=>k==='samples'?t.samples.toLocaleString('en-US'):fmt(t[k])+unit)]);
  }
  showMarker(r.marker);
  el('empty').hidden=!!groups.length;
@@ -353,7 +367,7 @@ function plot(id,data,mark){
  const raw=id==='raw',c=el(id),w=c.clientWidth,h=c.clientHeight,d=Math.min(devicePixelRatio||1,3);
  c.width=w*d;c.height=h*d;
  const ctx=c.getContext('2d');ctx.scale(d,d);
- const left=60,right=w-24,bottom=h-28,top=12;
+ const left=60,right=w-32,bottom=h-28,top=12;
  const label=(text,x,y,color='#a2b4bc',align='center')=>{
   ctx.font='11px monospace';ctx.fillStyle=color;ctx.textAlign=align;ctx.fillText(text,x,y);
  };
@@ -369,7 +383,7 @@ function plot(id,data,mark){
  const lo=Math.min(0,...all.map(p=>p[avg?3:1])),hi=Math.max(0,...all.map(p=>p[avg?3:2]));
  const scale=Math.max(-lo,hi)>=1000?1000:1;
  const tick=n=>Number(n.toPrecision(3)).toString();
- const ticks=w<470?4:w<800?6:10;
+ const ticks=w<380?3:w<470?4:w<800?6:10;
  for(let i=0;i<=ticks*5;i++){
   const f=i/(ticks*5),u=left+f*(right-left);
   line(u,top,u,bottom,i%5?'#111d22':'#243139');

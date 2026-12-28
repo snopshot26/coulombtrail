@@ -4,6 +4,10 @@ const fs = require('node:fs');
 const {execFileSync} = require('node:child_process');
 globalThis.crypto ??= require('node:crypto').webcrypto;
 require('../docs/wasm_exec.js');
+const waveform = current => new TextEncoder().encode(
+  '14585A Exported Waveform\r\nSampling Period:2.048E-05\r\nDate:Mon Jun 23 11:33:55 2025\r\n' +
+  'Time,File1 Instrument A Channel 2 Current Avg\r\n' +
+  `0,1E-6\r\n2.048E-05,${current}E-6\r\n4.096E-05,0\r\n`);
 // Exercise the generated picker and worker scripts together. Only the browser
 // file, network and UI primitives are stubbed. The worker starts the real Go runtime.
 async function checkPicker(samples) {
@@ -14,7 +18,7 @@ async function checkPicker(samples) {
   const note = {};
   const form = {
     querySelector: selector => selector === 'output' ? note : {},
-    elements: {expected:{value:''},lower:{value:''},upper:{value:''},amplitude:{checked:false}, before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, budgetUC:{value:''}, marker:{value:' D0 '}}
+    elements: {keysight:{checked:false},markers:{},expected:{value:''},lower:{value:''},upper:{value:''},amplitude:{checked:false}, before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, budgetUC:{value:''}, marker:{value:' D0 '}}
   };
   const dialog = {addEventListener(){}, close(){}};
   const document = {getElementById: id => ({'ct-form':form, 'ct-dialog':dialog})[id] || {}};
@@ -70,6 +74,32 @@ async function checkPicker(samples) {
   form.elements.upper = number(900);
   form.onsubmit({preventDefault(){}});
   assert.match(note.textContent,/durations/);
+  const fields = form.elements;
+  const confirmUnits = checked => {
+    fields.keysight.checked = checked;
+    form.oninput({target:fields.keysight});
+    assert.equal(fields.markers.hidden, checked);
+    assert.equal(fields.markers.disabled, checked);
+  };
+  for (const [side,current] of [['before',3],['after',5]]) {
+    const bytes = waveform(current);
+    fields[side].files = [{name:side+'.csv', size:bytes.length, slice:(a,b)=>bytes.slice(a,b)}];
+    form.oninput({target:{type:'file'}});
+  }
+  confirmUnits(true);
+  // Existing D0 options include invalid duration limits. None apply here.
+  form.onsubmit({preventDefault(){}});
+  await job;
+  assert.equal(result.keysight,true);
+  assert.equal(result.marker,undefined);
+  assert.equal(result.budget_ua,3);
+  assert.equal(result.before.interval_us,20.48);
+  assert.ok(Math.abs(result.delta_ua - 1) < 1e-12);
+  const confirmed = result;
+  form.oninput({target:{type:'file'}});
+  assert.equal(fields.keysight.checked,false);
+  assert.equal(fields.markers.disabled,false);
+  assert.equal(fields.marker.value,' D0 ');
   form.elements.upper = form.elements.lower = {value:''};
   let reply;
   class CachedWorker {
@@ -112,6 +142,14 @@ async function checkPicker(samples) {
   delete reply.marker;
   form.onsubmit({preventDefault(){}});
   assert.deepEqual(result,reply);
+  for (const checked of [true,false]) {
+    confirmUnits(checked);
+    result = undefined;
+    reply = {...confirmed, keysight:checked ? undefined : true};
+    form.onsubmit({preventDefault(){}});
+    assert.equal(result,undefined);
+    assert.match(note.textContent,/Reload/);
+  }
 }
 
 async function check() {
@@ -136,6 +174,10 @@ async function check() {
   assert.equal(gated.status, 'fail');
   assert.ok(!('marker' in gated));
   assert.match(globalThis.compareCaptures(...sources(['a','b']),null,'D8').error, /missing marker/);
+  const a = source(waveform(3),'a'), b = source(waveform(5),'b');
+  assert.match(globalThis.compareCaptures(a,b,null).error,/before: line 1/);
+  assert.match(globalThis.compareCaptures(a,b,null,'D0',null,false,{},true).error,/-marker/);
+  assert.match(globalThis.compareCaptures(a,source(samples[0],'bad'),null,'',null,false,{},true).error,/after: line 1/);
   const invalid = Buffer.from('Time(s),Current(uA),D0\n0,1,0\n1,1,2\n');
   assert.match(globalThis.compareCaptures(source(invalid,'a'),source(invalid,'b'),null,'D0').error,/line 3.*expected 0 or 1/);
   assert.equal(gated.before.name, 'old.csv');

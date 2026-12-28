@@ -168,7 +168,7 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) err
 	var onTime float64
 	operations := newMarkerAccumulator(opts)
 	var clipped, jitter bool
-	digest, err := scan(f, opts.Marker, func(t, u, interval float64, high bool, raw timestamp) error {
+	digest, err := scan(f, opts, func(t, u, interval float64, high bool, raw timestamp) error {
 		if a.Samples > 0 {
 			start, current := prev[0], prev[1]
 			dt := t - start
@@ -299,7 +299,7 @@ func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
 	a.Name = filepath.Base(path)
 	a.PeakUA = math.Inf(-1)
 	dt, amps := reservoir{limit: 65536}, reservoir{limit: 65536}
-	digest, err := scan(f, opts.Marker, func(t, u, _ float64, _ bool, _ timestamp) error {
+	digest, err := scan(f, opts, func(t, u, _ float64, _ bool, _ timestamp) error {
 		if a.Samples > 0 {
 			dt.add(t - a.DurationS)
 		}

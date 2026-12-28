@@ -127,7 +127,7 @@ func edgeTime(s string) (*big.Rat, bool) {
 
 func (m *markerAccumulator) checkDuration(end timestamp) {
 	start, okStart := edgeTime(m.startText)
-	stop, okStop := edgeTime(end.text)
+	stop, okStop := edgeTime(string(end.text))
 	if !okStart || !okStop {
 		m.unchecked = true
 		return
@@ -161,7 +161,10 @@ func (m *markerAccumulator) observe(t, dt, current float64, high bool, raw times
 	}
 	if high {
 		m.start = t
-		m.startText = raw.text
+		if m.minUS != nil || m.maxUS != nil {
+			// Only the rising edge must outlive the scan buffer.
+			m.startText = string(raw.text)
+		}
 		m.runCharge = compensatedSum{}
 		m.runTime = compensatedSum{}
 	} else if m.start == 0 {

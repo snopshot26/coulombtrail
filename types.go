@@ -18,6 +18,8 @@ type Options struct {
 	MaxOperationUS   float64
 	// GroupByAmplitude also considers mean excess current when grouping pulses.
 	GroupByAmplitude bool
+	// Keysight confirms seconds and amperes for 14585A Channel 2 waveforms.
+	Keysight bool
 }
 
 // Report is the versioned, self-contained representation shared by JSON and HTML.
@@ -32,6 +34,7 @@ type Report struct {
 	After            Trace             `json:"after"`
 	Groups           []Group           `json:"groups"`
 	Marker           *MarkerComparison `json:"marker,omitempty"`
+	Keysight         bool              `json:"keysight,omitempty"`
 	GroupByAmplitude bool              `json:"group_by_amplitude,omitempty"`
 }
 

@@ -82,6 +82,9 @@ func compare(_ js.Value, args []js.Value) any {
 			opts.MaxOperationUS = upper.Float()
 		}
 	}
+	if len(args) > 7 && args[7].Type() == js.TypeBoolean {
+		opts.Keysight = args[7].Bool()
+	}
 	report, err := ct.CompareStreams(&captures[0], &captures[1], args[0].Get("name").String(), args[1].Get("name").String(), opts)
 	if err != nil {
 		return map[string]any{"error": err.Error()}

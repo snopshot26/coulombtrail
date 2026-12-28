@@ -6,6 +6,14 @@
 
 [![Ten seconds recorded before and after a firmware change. Large spikes stay the same while new smaller pulses add 2 microamps.](assets/current.gif)](https://snopshot26.github.io/coulombtrail/)
 
+## Can you trust a multi-million-row comparison?
+
+[**Seven real recordings**](benchmarks/) · [Independent numerical checks](benchmarks/audit.csv) · [All paired timings](benchmarks/times.csv)
+
+A Python reference checked sample counts, durations and mean currents across **23,275,976 samples**. On the same 7.96 million Nordic samples, median CLI time fell from **12.72 s to 5.62 s** over six pairs against v0.7.0. The JSON matched byte for byte. The verdict stayed **review** because the recording conditions differ.
+
+The browser and current source also accept [Keysight 14585A Channel 2 exports](USAGE.md#compare-keysight-14585a-waveforms) after you confirm seconds and amperes. Use the current checkout for this format.
+
 ## The tallest spikes are a distraction
 
 The [synthetic example](demo.go) simulates a sensor that wakes every second. Its next firmware build adds a smaller event twice a second.

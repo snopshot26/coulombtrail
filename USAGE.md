@@ -45,6 +45,29 @@ For example, alternating 1 ms pulses averaging 10 and 30 µA above the floor for
 
 Splitting a group can reveal sparse or irregular timing and trigger review. It can also resolve irregular spacing caused by mixing two regular trains. Measured whole-recording means, marker totals and budget thresholds are unchanged. Use a consistent grouping mode across runs.
 
+## Compare Keysight 14585A waveforms
+
+Check the instrument settings before using `-keysight`. The export omits unit labels. **This flag confirms seconds and amperes for every input file.** The analyzer cannot detect an incorrect unit choice. Reported currents, thresholds and mean budgets still use µA.
+
+```sh
+./coulombtrail compare -keysight -json waveform.json old.csv new.csv
+./coulombtrail batch -keysight -budget-ua 1 runs/pairs.csv
+```
+
+Only the single Channel 2 average-current layout below is supported. The first four lines must appear in this order. The date is metadata and does not align recordings.
+
+```csv
+14585A Exported Waveform
+Sampling Period:2.048E-05
+Date:Mon Jun 23 11:33:55 2025
+Time,File1 Instrument A Channel 2 Current Avg
+0,0.000002
+2.048E-05,0.000003
+4.096E-05,0.000002
+```
+
+The sampling period must be positive and finite. Every adjacent timestamp difference must agree with it within one part per million. Mixed formats, additional channels, other measurement types and `-marker` are rejected. The default reader still requires explicit units. In Go, set `Options.Keysight` to confirm the units. Both single and batch JSON include `"keysight": true` only in this mode.
+
 ## Compare Joulescope files
 
 Use two **completed JLS v2 files**. This optional Python 3.11+ adapter invokes the native CLI. Run from the repository root with a built CLI or unpack [joulescope-tools.zip](https://github.com/snopshot26/coulombtrail/releases/latest/download/joulescope-tools.zip) beside the CLI. The archive contains two synthetic JLS examples built with the official writer.
@@ -161,6 +184,8 @@ Timestamp(ms),Current(µA),D0
 - UTF-8 with optional BOM. Comma, semicolon or tab separator. Use decimal points, or decimal commas with semicolon or tab separators. No thousands separators. Unselected extra channels are ignored. Keep a constant field count, one record per line under 64 KiB.
 - Repeated or decreasing times, nonfinite readings and intervals above 1.5 times the median stop analysis. Check export precision. A uniformly decimated file can still look regular.
 - Review covers fewer than 100 samples, interval variations over 20%, boundary pulses, duty above 35%, groups with fewer than three pulses, irregular periods, or widths averaging under 1.9 samples. Differences above 10% of the larger recording duration or sample interval also trigger review.
+
+To benchmark the CSV reader, run `go test -run '^$' -bench BenchmarkScanCSV -benchmem .`. Each iteration scans 100,000 synthetic rows from memory, including field validation and hashing. The two cases cover time and current alone and the same fields with eight digital channels and one selected marker. Disk I/O and pulse analysis are outside the timing loop.
 
 ## Method and limitations
 

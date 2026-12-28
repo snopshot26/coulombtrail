@@ -42,6 +42,9 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 			return nil, fmt.Errorf("options must be finite")
 		}
 	}
+	if options.Keysight && options.Marker != "" {
+		return nil, fmt.Errorf("-keysight does not support -marker")
+	}
 	if options.Marker != "" {
 		options.Marker = strings.TrimSpace(options.Marker)
 		if options.Marker == "" {
@@ -64,6 +67,7 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	}
 	r := &Report{Schema: 1, Status: "compared", Before: a.Trace, After: b.Trace, DeltaUA: b.MeanUA - a.MeanUA, Warnings: []string{}, Groups: []Group{}}
 	r.GroupByAmplitude = options.GroupByAmplitude
+	r.Keysight = options.Keysight
 	r.ExtraUCPerHour = r.DeltaUA * 3600
 	applyBudget := func(limit, delta *float64) *float64 {
 		if limit == nil {
