@@ -203,6 +203,7 @@ This assumes mostly quiet time. High duty can bias the floor and hide pulses. Ov
 
 The single-pair report uses schema 1 with units in field names. Times are relative to each capture's first observation.
 
+- The optional [`warning_details` array](WARNINGS.md) gives a stable code, scope, measurements and recommended action for each entry of `warnings`. Batch reports include it on each affected pair.
 - Root fields are `schema`, `status`, nullable `budget_ua`, `delta_ua`, `extra_uc_per_hour`, `warnings`, `before`, `after` and `groups`.
 - With `Options{GroupByAmplitude: true}` or `-group-by-amplitude`, both single-pair and batch JSON include `group_by_amplitude: true` at the root. Single-pair groups also include `before_amplitude_ua` and `after_amplitude_ua` for the sides present. All these fields are omitted in default mode.
 - With `Options{Marker: "D0"}` or `-marker D0`, the additional root field `marker` contains `column`, nullable `budget_uc`, `before`, `after` and `delta_mean_charge_uc` (after minus before). It is omitted by default.

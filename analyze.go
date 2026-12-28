@@ -69,10 +69,9 @@ func (g *train) add(w Window) {
 	g.charge += w.ChargeUC
 }
 
-func (g *train) estimatePeriod() {
-	if g.count < 3 {
-		return
-	}
+// estimatePeriod returns the percentage of sampled spacings that agree
+// with the median. Call only for groups with at least three pulses.
+func (g *train) estimatePeriod() float64 {
 	median := g.periods.median()
 	inliers := 0
 	for _, v := range g.periods.values {
@@ -80,10 +79,12 @@ func (g *train) estimatePeriod() {
 			inliers++
 		}
 	}
-	if 5*inliers >= 4*len(g.periods.values) {
+	percent := 100 * float64(inliers) / float64(len(g.periods.values))
+	if percent >= minRegularPercent {
 		ms := median * 1e3
 		g.period = &ms
 	}
+	return percent
 }
 
 type analysis struct {
@@ -91,14 +92,12 @@ type analysis struct {
 	marker           MarkerStats
 	trains           []*train
 	groupByAmplitude bool
-	warnings         []string
+	warnings         []warning
 	history          [historySize][2]float64
 	active           Window
 	first            int
 	pending          []*Window
 }
-
-func (a *analysis) warn(msg string) { a.warnings = append(a.warnings, msg) }
 
 func (a *analysis) finish(t float64) error {
 	if a.active.ChargeUC == 0 {
@@ -167,7 +166,8 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) err
 	var charge compensatedSum
 	var onTime float64
 	operations := newMarkerAccumulator(opts)
-	var clipped, jitter bool
+	var highBoundaries int
+	var jitter float64
 	digest, err := scan(f, opts, func(t, u, interval float64, high bool, raw timestamp) error {
 		if a.Samples > 0 {
 			start, current := prev[0], prev[1]
@@ -177,7 +177,7 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) err
 				return fmt.Errorf("gap at %.9g s (%.3gx typical interval); repeat capture", start, ratio)
 			}
 			if ratio < .8 || ratio > 1.2 {
-				jitter = true
+				jitter = max(jitter, math.Abs(ratio-1))
 			}
 			charge.add(dt * current)
 			// Split intervals crossing bin edges to preserve the integral on zoom-out.
@@ -204,7 +204,7 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) err
 					a.active.StartS = start
 					a.first = a.Samples - 1
 					if start == 0 {
-						clipped = true
+						highBoundaries++
 					}
 				}
 				onTime += dt
@@ -228,68 +228,51 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) err
 	}
 	// A final rising edge is clipped even though it has no measured duration.
 	if prev[1] > a.ThresholdUA {
-		clipped = true
+		highBoundaries++
 	}
 	if err := a.finish(prev[0]); err != nil {
 		return err
 	}
 	if opts.Marker != "" {
 		a.marker = operations.finish()
-		if a.marker.IncompleteCount > 0 {
-			a.warn("Marker high at a capture boundary. Incomplete operations are excluded from per-operation means.")
-		}
-		if a.marker.CompleteCount == 0 {
-			a.warn("No complete marker operations. Record a low to high to low transition.")
-		}
-		if opts.ExpectOperations > 0 && a.marker.CompleteCount != opts.ExpectOperations {
-			a.warn(fmt.Sprintf("Expected %d complete marker operations, observed %d.", opts.ExpectOperations, a.marker.CompleteCount))
-		}
-		if operations.unchecked {
-			a.warn("Could not check all marker durations. Re-export edge timestamps with shorter decimals or smaller exponents.")
-		}
-		if a.marker.TooShortCount > 0 {
-			a.warn(fmt.Sprintf("Complete marker operations shorter than %g µs: %d.", opts.MinOperationUS, a.marker.TooShortCount))
-		}
-		if a.marker.TooLongCount > 0 {
-			a.warn(fmt.Sprintf("Complete marker operations longer than %g µs: %d.", opts.MaxOperationUS, a.marker.TooLongCount))
-		}
+		a.checkMarker(operations, opts)
 	}
-	if jitter {
-		a.warn("Sample spacing varies by over 20%. Check the capture clock.")
+	const maxDuty = .35
+	const minSamples = 100
+	if jitter > 0 {
+		a.warn("Sample spacing varies by over 20%. Check the capture clock.", WarningDetail{
+			Code: "sample_jitter", Metric: "largest deviation from median spacing", Unit: "%",
+			Measured: 100 * jitter, Rule: "<=", Expected: 20,
+			Action: "Verify timestamp precision and repeat with a stable sample clock.",
+		})
 	}
-	if clipped {
-		a.warn("A pulse touches the capture boundary. Record more context.")
+	if highBoundaries > 0 {
+		a.warn("A pulse touches the capture boundary. Record more context.", WarningDetail{
+			Code: "pulse_boundary", Metric: "endpoints above pulse threshold", Unit: "endpoints",
+			Measured: float64(highBoundaries), Rule: "=", Expected: 0,
+			Action: "Include idle samples before and after the workload.",
+		})
 	}
-	if onTime > .35*a.DurationS {
-		a.warn("Pulse duty exceeds 35%. Check the background estimate.")
+	if onTime > maxDuty*a.DurationS {
+		a.warn("Pulse duty exceeds 35%. Check the background estimate.", WarningDetail{
+			Code: "pulse_duty", Metric: "time above pulse threshold", Unit: "%",
+			Measured: 100 * onTime / a.DurationS, Rule: "<=", Expected: 100 * maxDuty,
+			Action: "Check the estimated floor against a known idle interval.",
+		})
 	}
-	if a.Samples < 100 {
-		a.warn("Fewer than 100 samples. Capture a longer trace.")
+	if a.Samples < minSamples {
+		a.warn("Fewer than 100 samples. Capture a longer trace.", WarningDetail{
+			Code: "few_samples", Metric: "trace length", Unit: "samples",
+			Measured: float64(a.Samples), Rule: ">=", Expected: minSamples,
+			Action: "Extend the recording to include multiple workload cycles.",
+		})
 	}
 	a.MeanUA = charge.sum / a.DurationS
 	a.BackgroundUA = a.MeanUA
-	var sparse, narrow, irregular bool
 	for _, g := range a.trains {
 		a.BackgroundUA -= g.charge / a.DurationS
-		g.estimatePeriod()
-		if g.count < 3 {
-			sparse = true
-		} else if g.period == nil {
-			irregular = true
-		}
-		if g.width*1e6 < 1.9*a.IntervalUS {
-			narrow = true
-		}
 	}
-	if sparse {
-		a.warn("A pulse group has fewer than three events. Its period is unknown.")
-	}
-	if irregular {
-		a.warn("Irregular pulse spacing. Similar widths may combine several sources.")
-	}
-	if narrow {
-		a.warn("A group averages fewer than two samples per pulse. Increase the sample rate.")
-	}
+	a.checkGroups()
 	return nil
 }
 

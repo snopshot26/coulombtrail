@@ -1,0 +1,27 @@
+before,after,status,delta_ua,scope,reason,code
+0.csv,1.csv,review,1479.999821163456,before,A pulse group has fewer than three events. Its period is unknown.,sparse_group
+0.csv,1.csv,review,1479.999821163456,before,Irregular pulse spacing. Similar widths may combine several sources.,irregular_spacing
+0.csv,1.csv,review,1479.999821163456,after,A pulse group has fewer than three events. Its period is unknown.,sparse_group
+0.csv,1.csv,review,1479.999821163456,after,Irregular pulse spacing. Similar widths may combine several sources.,irregular_spacing
+0.csv,1.csv,review,1479.999821163456,after,A group averages fewer than two samples per pulse. Increase the sample rate.,narrow_pulse
+2.csv,2.csv,review,0,before,A pulse group has fewer than three events. Its period is unknown.,sparse_group
+2.csv,2.csv,review,0,before,Irregular pulse spacing. Similar widths may combine several sources.,irregular_spacing
+2.csv,2.csv,review,0,before,A group averages fewer than two samples per pulse. Increase the sample rate.,narrow_pulse
+2.csv,2.csv,review,0,after,A pulse group has fewer than three events. Its period is unknown.,sparse_group
+2.csv,2.csv,review,0,after,Irregular pulse spacing. Similar widths may combine several sources.,irregular_spacing
+2.csv,2.csv,review,0,after,A group averages fewer than two samples per pulse. Increase the sample rate.,narrow_pulse
+3.csv,4.csv,review,-1919.992026438748,before,A pulse group has fewer than three events. Its period is unknown.,sparse_group
+3.csv,4.csv,review,-1919.992026438748,before,Irregular pulse spacing. Similar widths may combine several sources.,irregular_spacing
+3.csv,4.csv,review,-1919.992026438748,before,A group averages fewer than two samples per pulse. Increase the sample rate.,narrow_pulse
+3.csv,4.csv,review,-1919.992026438748,after,A pulse touches the capture boundary. Record more context.,pulse_boundary
+3.csv,4.csv,review,-1919.992026438748,after,A pulse group has fewer than three events. Its period is unknown.,sparse_group
+3.csv,4.csv,review,-1919.992026438748,after,Irregular pulse spacing. Similar widths may combine several sources.,irregular_spacing
+3.csv,4.csv,review,-1919.992026438748,after,A group averages fewer than two samples per pulse. Increase the sample rate.,narrow_pulse
+3.csv,4.csv,review,-1919.992026438748,pair,Recording lengths differ by over 10%. Match scenario durations.,duration_mismatch
+6.csv,5.csv,review,62.039719414764164,before,A pulse group has fewer than three events. Its period is unknown.,sparse_group
+6.csv,5.csv,review,62.039719414764164,before,Irregular pulse spacing. Similar widths may combine several sources.,irregular_spacing
+6.csv,5.csv,review,62.039719414764164,before,A group averages fewer than two samples per pulse. Increase the sample rate.,narrow_pulse
+6.csv,5.csv,review,62.039719414764164,after,A pulse group has fewer than three events. Its period is unknown.,sparse_group
+6.csv,5.csv,review,62.039719414764164,after,Irregular pulse spacing. Similar widths may combine several sources.,irregular_spacing
+6.csv,5.csv,review,62.039719414764164,after,A group averages fewer than two samples per pulse. Increase the sample rate.,narrow_pulse
+6.csv,5.csv,review,62.039719414764164,pair,Recording lengths differ by over 10%. Match scenario durations.,duration_mismatch

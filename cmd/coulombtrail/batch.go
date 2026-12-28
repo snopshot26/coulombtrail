@@ -52,14 +52,15 @@ type batchMarker struct {
 }
 
 type pairResult struct {
-	Before       string      `json:"before"`
-	After        string      `json:"after"`
-	Status       string      `json:"status"`
-	Warnings     []string    `json:"warnings"`
-	BeforeMeanUA float64     `json:"before_mean_ua"`
-	AfterMeanUA  float64     `json:"after_mean_ua"`
-	DeltaUA      float64     `json:"delta_ua"`
-	Marker       *pairMarker `json:"marker,omitempty"`
+	Before         string                `json:"before"`
+	After          string                `json:"after"`
+	Status         string                `json:"status"`
+	Warnings       []string              `json:"warnings"`
+	WarningDetails []trail.WarningDetail `json:"warning_details,omitempty"`
+	BeforeMeanUA   float64               `json:"before_mean_ua"`
+	AfterMeanUA    float64               `json:"after_mean_ua"`
+	DeltaUA        float64               `json:"delta_ua"`
+	Marker         *pairMarker           `json:"marker,omitempty"`
 }
 
 type pairMarker struct {
@@ -157,7 +158,7 @@ func readBatch(manifest string, opts trail.Options, output string, resamples int
 			return nil, fmt.Errorf("manifest line %d (%q, %q): %w", line, row[0], row[1], err)
 		}
 		p := pairResult{
-			Before: row[0], After: row[1], Status: r.Status, Warnings: r.Warnings,
+			Before: row[0], After: row[1], Status: r.Status, Warnings: r.Warnings, WarningDetails: r.WarningDetails,
 			BeforeMeanUA: r.Before.MeanUA, AfterMeanUA: r.After.MeanUA, DeltaUA: r.DeltaUA,
 		}
 		currents = append(currents, p.DeltaUA)
@@ -266,9 +267,7 @@ func (r *batchReport) writeText(out io.Writer) error {
 				fmt.Fprintln(w, "  Mean charge change n/a")
 			}
 		}
-		for _, msg := range p.Warnings {
-			fmt.Fprintln(w, "  Review:", msg)
-		}
+		printWarnings(w, "  ", p.Warnings, p.WarningDetails)
 	}
 	return w.Flush()
 }

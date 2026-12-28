@@ -301,9 +301,7 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 				fmt.Fprintf(out, "  Mean excess amplitude  %s → %s\n", formatValue(g.BeforeAmplitudeUA, "µA"), formatValue(g.AfterAmplitudeUA, "µA"))
 			}
 		}
-		for _, s := range r.Warnings {
-			fmt.Fprintln(out, "Review:", s)
-		}
+		printWarnings(out, "", r.Warnings, r.WarningDetails)
 	}
 	return verdict(r.Status)
 }
@@ -377,5 +375,24 @@ func printMarker(out io.Writer, m *trail.MarkerComparison) {
 		}
 		fmt.Fprintf(out, "    Active  %.6g µC in %.6g s, mean %s\n", side.ActiveChargeUC, side.ActiveDurationS, formatValue(side.ActiveMeanUA, "µA"))
 		fmt.Fprintf(out, "    Rest    %.6g µC in %.6g s, mean %s\n", side.RestChargeUC, side.RestDurationS, formatValue(side.RestMeanUA, "µA"))
+	}
+}
+
+func printWarnings(out io.Writer, indent string, messages []string, details []trail.WarningDetail) {
+	for i, msg := range messages {
+		fmt.Fprintln(out, indent+"Review:", msg)
+		if i >= len(details) {
+			continue // Older schema 1 reports have messages only.
+		}
+		d := details[i]
+		value := fmt.Sprintf("%.6g", d.Measured)
+		if value == fmt.Sprintf("%.6g", d.Expected) {
+			value = fmt.Sprintf("%g", d.Measured)
+		}
+		fmt.Fprintf(out, "%s  [%s/%s] %s (%s) %s, expected %s %g", indent, d.Scope, d.Code, d.Metric, d.Unit, value, d.Rule, d.Expected)
+		if d.PairUnit != "" {
+			fmt.Fprintf(out, " (before %.6g %s, after %.6g %s)", d.Before, d.PairUnit, d.After, d.PairUnit)
+		}
+		fmt.Fprintln(out, ". "+d.Action)
 	}
 }

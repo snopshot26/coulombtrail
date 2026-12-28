@@ -93,7 +93,8 @@ type markerAccumulator struct {
 	complete, incomplete         int
 	minUS, maxUS                 *big.Rat
 	startText                    string
-	unchecked                    bool
+	unchecked                    int
+	shortestUS, longestUS        *big.Rat
 	tooShort, tooLong            int
 	maximum                      Operation
 }
@@ -129,7 +130,7 @@ func (m *markerAccumulator) checkDuration(end timestamp) {
 	start, okStart := edgeTime(m.startText)
 	stop, okStop := edgeTime(string(end.text))
 	if !okStart || !okStop {
-		m.unchecked = true
+		m.unchecked++
 		return
 	}
 	// All supported units have an integer number of ticks per second.
@@ -138,9 +139,15 @@ func (m *markerAccumulator) checkDuration(end timestamp) {
 	us.Mul(us, usPerTick)
 	if m.minUS != nil && us.Cmp(m.minUS) < 0 {
 		m.tooShort++
+		if m.shortestUS == nil || us.Cmp(m.shortestUS) < 0 {
+			m.shortestUS = us
+		}
 	}
 	if m.maxUS != nil && us.Cmp(m.maxUS) > 0 {
 		m.tooLong++
+		if m.longestUS == nil || us.Cmp(m.longestUS) > 0 {
+			m.longestUS = us
+		}
 	}
 }
 

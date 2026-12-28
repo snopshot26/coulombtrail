@@ -98,18 +98,18 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 		m.BudgetUC = applyBudget(options.BudgetUC, m.DeltaMeanChargeUC)
 		r.Marker = m
 	}
-	for _, msg := range a.warnings {
-		r.Warnings = append(r.Warnings, "Before: "+msg)
+	for _, w := range a.warnings {
+		r.warn("before", "Before: "+w.text, w.detail)
 	}
-	for _, msg := range b.warnings {
-		r.Warnings = append(r.Warnings, "After: "+msg)
+	for _, w := range b.warnings {
+		r.warn("after", "After: "+w.text, w.detail)
 	}
-	if !closeTo(a.DurationS, b.DurationS, .1) {
-		r.Warnings = append(r.Warnings, "Recording lengths differ by over 10%. Match scenario durations.")
-	}
-	if !closeTo(a.IntervalUS, b.IntervalUS, .1) {
-		r.Warnings = append(r.Warnings, "Sample intervals differ by over 10%. Match the capture rates.")
-	}
+	r.checkDifference("duration_mismatch", a.DurationS, b.DurationS, "s",
+		"Recording lengths differ by over 10%. Match scenario durations.",
+		"Repeat both captures with the same start trigger and workload window.")
+	r.checkDifference("interval_mismatch", a.IntervalUS, b.IntervalUS, "µs",
+		"Sample intervals differ by over 10%. Match the capture rates.",
+		"Use the same sampling rate and export settings for both traces.")
 	for _, g := range a.trains {
 		h := Group{DurationUS: g.width * 1e6, PeriodMS: g.period, BeforeCount: g.count, BeforeUA: g.charge / a.DurationS, BeforeWindow: g.window}
 		if options.GroupByAmplitude {
@@ -138,8 +138,25 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	for i := range r.Groups {
 		r.Groups[i].ID = fmt.Sprintf("P%02d", i+1)
 	}
-	if len(r.Warnings) > 0 {
+	if len(r.WarningDetails) > 0 {
 		r.Status = "review"
 	}
 	return r, nil
+}
+
+func (r *Report) warn(scope, text string, detail WarningDetail) {
+	detail.Scope = scope
+	r.Warnings = append(r.Warnings, text)
+	r.WarningDetails = append(r.WarningDetails, detail)
+}
+
+func (r *Report) checkDifference(code string, a, b float64, unit, text, action string) {
+	const tolerance = .1
+	if !closeTo(a, b, tolerance) {
+		r.warn("pair", text, WarningDetail{
+			Code: code, Metric: "relative difference", Unit: "%",
+			Measured: 100 * math.Abs(a-b) / math.Max(a, b), Rule: "<=", Expected: 100 * tolerance,
+			Before: a, After: b, PairUnit: unit, Action: action,
+		})
+	}
 }

@@ -36,6 +36,25 @@ type Report struct {
 	Marker           *MarkerComparison `json:"marker,omitempty"`
 	Keysight         bool              `json:"keysight,omitempty"`
 	GroupByAmplitude bool              `json:"group_by_amplitude,omitempty"`
+	// WarningDetails follows Warnings in order. Older reports omit it.
+	WarningDetails []WarningDetail `json:"warning_details,omitempty"`
+}
+
+// WarningDetail explains one review condition. Rule describes the acceptable
+// relation between Measured and Expected. Pair differences also give both raw
+// measurements in PairUnit. Use Code and Scope for automation, Status for gates.
+type WarningDetail struct {
+	Code     string  `json:"code"`
+	Scope    string  `json:"scope"`
+	Metric   string  `json:"metric"`
+	Measured float64 `json:"measured"`
+	Rule     string  `json:"rule"`
+	Expected float64 `json:"expected"`
+	Unit     string  `json:"unit"`
+	Before   float64 `json:"before,omitempty"`
+	After    float64 `json:"after,omitempty"`
+	PairUnit string  `json:"pair_unit,omitempty"`
+	Action   string  `json:"action"`
 }
 
 // Trace summarizes the original intervals. Overview rows contain elapsed

@@ -2,7 +2,7 @@
 
 Long recordings are expensive to convert and easy to mislabel. CoulombTrail reads the original CSVs from [this OpenThread power study](https://github.com/xaver-zak/openthread-sleepy-device-power-consumption/tree/a3daa2934e9096a821c4158ce92ae907c8236561). The [manifest](captures.csv) lists every CSV at that revision and pins the SHA-256 of each file. The seven inputs contain **23,275,976 samples** in 523,608,983 bytes. No source captures are bundled here.
 
-[Run the audit](field.py) · [Reference and CLI results](audit.csv) · [Every timed run](times.csv) · [Compare your own recordings](https://snopshot26.github.io/coulombtrail/)
+[Run the audit](field.py) · [Reference and CLI results](audit.csv) · [Warnings by side](quality.csv) · [Every timed run](times.csv) · [Compare your own recordings](https://snopshot26.github.io/coulombtrail/)
 
 ## Check the units first
 
@@ -18,9 +18,20 @@ The three Keysight 14585A files identify Channel 2 average current and a samplin
 | 5 | PPK2 · nRF5340 DK, 120 bytes | 3,749,984 | 37.49983 | 192.732365 |
 | 6 | PPK2 · nRF5340 DK, 40 bytes | 4,209,088 | 42.09087 | 130.692645 |
 
-The independent Python reader checks every timestamp against a uniform 20.48 µs or 10 µs clock. Each value holds until the next sample. The last value has no known duration, so the reference uses the arithmetic mean of the first N−1 samples. The Go analyzer integrates timed intervals. All seven sample counts and durations matched within the [audit tolerances](field.py). The largest mean discrepancy was below 0.000000000024 µA. This checks numerical agreement, **not instrument accuracy**.
+The independent Python reader checks every timestamp against a uniform clock, 20.48 µs (48,828.125 Hz) for Keysight or 10 µs (100 kHz) for PPK2. Each value holds until the next sample. The last value has no known duration, so the reference uses the arithmetic mean of the first N−1 samples. The Go analyzer integrates timed intervals. Counts matched exactly. Durations agreed within 1e−10 s and sample intervals within 1e−6 µs. All means and pair differences agreed within 1e−8 µA. The largest mean discrepancy was below 0.000000000024 µA. Instrument accuracy remains unknown.
 
-All four comparisons returned **review** with quality warnings. The script pairs 0 with 1 and 3 with 4 to exercise ingestion. It pairs 2 with itself to check for zero drift and counts that recording once. The devices and test conditions vary. None of the pairings establish a firmware regression. The [40 vs 120 byte analysis](../FIELD-CHECK.md) explains the unequal durations and power sweeps for 6 and 5.
+## Why all four pairs require review
+
+Every comparison exited with code **3**. Both sides of every pair had a pulse group with fewer than three events and irregular pulse spacing. All files except 0 also had a group averaging fewer than two samples per pulse. [quality.csv](quality.csv) preserves every warning in CLI order, including those that apply to the pair as a whole. Its `scope` and [`code`](../WARNINGS.md) come from the analyzer. Use these fields for automation even if a warning is reworded.
+
+| Before → after | Change (µA) | Additional warnings | Limit on firmware comparisons |
+| --- | ---: | --- | --- |
+| 0 → 1 | +1,479.999821 | None | The experimental and GPIO runs lack evidence of matched workloads. |
+| 2 → 2 | 0 exactly | None | Reusing one file checks arithmetic. It gives no independent repeat or second build. |
+| 3 → 4 | −1,919.992026 | A pulse touches the boundary of file 4. Durations differ by over 10%. | The boards differ. |
+| 6 → 5 | +62.039719 | Durations differ by over 10%. | [Payloads differ during power sweeps](../FIELD-CHECK.md). |
+
+File 2 contributes once to the sample total. None of the seven exports include a digital channel, even the run named GPIO. Pulse groups cannot establish how many operations the firmware completed. To compare builds, repeat the same workload on one board with matching capture settings and a way to verify completed work.
 
 ## How much time does one comparison take?
 
@@ -29,13 +40,15 @@ We timed only files **6 and 5**, a total of **7,959,072** PPK2 samples. Six pair
 | CLI | Median | Range |
 | --- | ---: | ---: |
 | [v0.7.0](https://github.com/snopshot26/coulombtrail/tree/v0.7.0) | 12.72 s | 10.99–18.48 s |
-| Current checkout | 5.62 s | 4.17–7.65 s |
+| [Parser revision](https://github.com/snopshot26/coulombtrail/tree/4bcd462) | 5.62 s | 4.17–7.65 s |
 
-Current code finished sooner in all six pairs. The median paired time change was −57.63%. All twelve JSON outputs were byte-identical, including warnings. The new parser reads ordinary numeric fields directly from scanner buffers. Quoted records, long decimals and exponent notation keep their general parsing paths. These timings do not predict Keysight, browser or storage performance on another system.
+The parser revision finished sooner in all six pairs. The median paired time change was −57.63%. All twelve JSON outputs were byte-identical, including warnings. The new parser reads ordinary numeric fields directly from scanner buffers. Quoted records, long decimals and exponent notation keep their general parsing paths. These timings do not predict Keysight, browser or storage performance on another system.
+
+These historical times predate structured warnings. Current reports include `warning_details` for affected pairs and have a different byte count. The audit requires a current CLI. The optional timing check verifies the v0.7.0 output against its recorded SHA-256 and the current output against its own audit SHA-256. It also compares all JSON fields shared with v0.7.0, excluding only the new details. Rerun before reporting performance for a new version.
 
 ## Reproduce on Linux
 
-Use Go and Python 3.11+ from the repository root. The audit needs about 500 MiB for the verified data cache. Remove `--fetch` for an offline run after downloading once. Omit `--baseline` to check numerical results alone. Use a new output directory each time.
+Use Go and Python 3.11+ from the repository root. The audit needs about 500 MiB for the verified data cache. Remove `--fetch` for an offline run after downloading once. Omit `--baseline` to generate only `audit.csv` and `quality.csv`. Use a new output directory each time.
 
 ```sh
 git clone --depth 1 --branch v0.7.0 https://github.com/snopshot26/coulombtrail.git ../coulombtrail-070
