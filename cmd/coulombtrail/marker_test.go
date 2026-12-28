@@ -82,3 +82,56 @@ func TestBudgetDisplay(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestMarkerChecksCLI(t *testing.T) {
+	manifest := batchFixture(t, twoPairs)
+	dir := filepath.Dir(manifest)
+	before, after := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	raw, err := os.ReadFile(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A missed falling edge merges two adjacent operations.
+	writeBatchFile(t, after, strings.Replace(string(raw), "2,56,0\n", "2,56,1\n", 1))
+	flags := []string{"-marker", "D0", "-expect-operations", "50", "-min-operation-us", "999999.5", "-max-operation-us", "1000000", "-budget-ua", "0", "-json", "-"}
+	var out bytes.Buffer
+	code, err := run(append(append([]string{"compare"}, flags...), before, after), &out)
+	if err != nil || code != 3 || !strings.Contains(out.String(), `"expect_operations":50`) ||
+		!strings.Contains(out.String(), `"min_operation_us":999999.5`) || !strings.Contains(out.String(), `"too_long_count":1`) {
+		t.Fatalf("compare: %d %v %s", code, err, out.String())
+	}
+	out.Reset()
+	code, err = run(append(append([]string{"batch"}, flags...), manifest), &out)
+	var r batchReport
+	if err != nil || code != 3 || json.Unmarshal(out.Bytes(), &r) != nil || r.Status != "review" ||
+		r.Marker.ExpectOperations != 50 || r.Marker.MinOperationUS != 999999.5 || r.Marker.MaxOperationUS != 1000000 ||
+		r.Pairs[0].Marker.AfterTooLongCount != 1 || r.Pairs[0].Marker.AfterComplete != 49 ||
+		r.Pairs[0].Status != "review" || r.Pairs[1].Status != "fail" || len(r.Pairs[0].Warnings) != 2 {
+		t.Fatalf("batch: %d %v %s", code, err, out.String())
+	}
+	out.Reset()
+	code, err = run([]string{"batch", "-marker", "D0", "-min-operation-us", "1000001", manifest}, &out)
+	if err != nil || code != 3 || !strings.Contains(out.String(), "shorter than 1.000001e+06 µs: 48") {
+		t.Fatalf("batch text: %d %v %s", code, err, out.String())
+	}
+}
+
+func TestInvalidMarkerCheckFlags(t *testing.T) {
+	manifest := batchFixture(t, twoPairs)
+	dir := filepath.Dir(manifest)
+	for _, flags := range [][]string{
+		{"-expect-operations", "1"}, {"-min-operation-us", "2"}, {"-max-operation-us", "2"},
+		{"-marker", "D0", "-expect-operations", "0"}, {"-marker", "D0", "-expect-operations", "1.5"},
+		{"-marker", "D0", "-min-operation-us", "0"}, {"-marker", "D0", "-max-operation-us", "-1"},
+		{"-marker", "D0", "-min-operation-us", "NaN"}, {"-marker", "D0", "-max-operation-us", "+Inf"},
+		{"-marker", "D0", "-min-operation-us", "2", "-max-operation-us", "1"},
+	} {
+		for command, paths := range map[string][]string{"batch": {manifest}, "compare": {filepath.Join(dir, "a"), filepath.Join(dir, "b")}} {
+			var out bytes.Buffer
+			args := append(append([]string{command}, flags...), paths...)
+			if code, err := run(args, &out); err == nil || code != 2 || out.Len() != 0 {
+				t.Errorf("%v: %d %v %s", args, code, err, out.String())
+			}
+		}
+	}
+}

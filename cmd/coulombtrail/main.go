@@ -27,6 +27,10 @@ for mean changes (1000–100000 resamples, at most 10000000 pair draws).
 
 Use -group-by-amplitude to distinguish similar widths by mean excess current.
 Use -marker with the name of an active-high 0/1 column in both captures.
+Optional checks with -marker for compare and batch request review on mismatch.
+-expect-operations N requires exactly N complete operations per capture.
+-min-operation-us N and -max-operation-us N set inclusive duration bounds
+in microseconds for each complete operation. All three values must be positive.
 -budget-ua limits the increase in whole-trace mean current (µA).
 -budget-uc limits the increase in mean charge per complete operation (µC).
 Either limit can fail. Quality warnings override both limits.
@@ -179,6 +183,26 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		opts.Marker = name
 		return nil
 	})
+	flags.Func("expect-operations", "complete operations per trace", func(s string) error {
+		n, err := strconv.Atoi(s)
+		if err != nil || n <= 0 {
+			return errors.New("expected a positive integer")
+		}
+		opts.ExpectOperations = n
+		return nil
+	})
+	duration := func(dst *float64) func(string) error {
+		return func(s string) error {
+			us, err := strconv.ParseFloat(s, 64)
+			if err != nil || us <= 0 || math.IsNaN(us) || math.IsInf(us, 0) {
+				return errors.New("expected a positive finite duration in microseconds")
+			}
+			*dst = us
+			return nil
+		}
+	}
+	flags.Func("min-operation-us", "minimum duration", duration(&opts.MinOperationUS))
+	flags.Func("max-operation-us", "maximum duration", duration(&opts.MaxOperationUS))
 	var html string
 	var resamples int
 	nargs := 1
@@ -317,12 +341,25 @@ func formatValue(v *float64, unit string) string {
 	return fmt.Sprintf("%.6g %s", *v, unit)
 }
 
+func printMarkerChecks(out io.Writer, count int, minUS, maxUS float64) {
+	if count > 0 {
+		fmt.Fprintf(out, "  Expected complete operations per trace  %d\n", count)
+	}
+	if minUS > 0 {
+		fmt.Fprintf(out, "  Minimum operation duration  %g µs\n", minUS)
+	}
+	if maxUS > 0 {
+		fmt.Fprintf(out, "  Maximum operation duration  %g µs\n", maxUS)
+	}
+}
+
 func printMarker(out io.Writer, m *trail.MarkerComparison) {
 	fmt.Fprintf(out, "Marker %q  mean charge per complete operation  %s → %s", m.Column, formatValue(m.Before.MeanChargeUC, "µC"), formatValue(m.After.MeanChargeUC, "µC"))
 	if m.DeltaMeanChargeUC != nil {
 		fmt.Fprintf(out, "  (%+.6g µC)", displayDelta(*m.DeltaMeanChargeUC))
 	}
 	fmt.Fprintln(out)
+	printMarkerChecks(out, m.ExpectOperations, m.MinOperationUS, m.MaxOperationUS)
 	if m.BudgetUC != nil {
 		printLimit(out, "  Mean charge", "µC per operation", m.DeltaMeanChargeUC, *m.BudgetUC)
 	}

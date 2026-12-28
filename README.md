@@ -25,6 +25,17 @@ If 1 ms pulses alternate between 10 and 30 µA above baseline, width alone combi
 
 CoulombTrail matches as many compatible families as possible, then minimizes their total relative error. Splitting a group can change a review verdict. The integrated charge is unchanged. To connect a group to a specific operation, measure a marker.
 
+## Did the instrument capture every operation?
+
+A clipped marker can make the mean charge look better. In **Compare CSVs**, enter `D0`, expand **Check marker timing** and try the sample pair with 20 operations between 900 and 1,100 µs. Set the minimum to 1,100 µs to reproduce a timing mismatch. The report counts out-of-range operations and requests review before trusting the budget.
+
+```sh
+./coulombtrail demo -out captures
+./coulombtrail compare -marker D0 -expect-operations 20 -min-operation-us 900 -max-operation-us 1100 -budget-uc 1.1 captures/before.csv captures/after.csv
+```
+
+Choose bounds from the firmware's expected behavior and the sample interval. A count and duration check cannot detect every gap or a fixed time offset between channels.
+
 ## Measure a firmware operation, even below the pulse threshold
 
 Select **Compare CSVs** and use the files from the [sample ZIP](https://snopshot26.github.io/coulombtrail/sample.zip). Enter `D0` under **Operation marker column**. You can also inspect **Marked operations** in the preloaded example.

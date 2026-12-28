@@ -14,21 +14,27 @@ from pyjls import Writer, DataType, SignalType
 import jls_compare
 
 
-def generate(path, *, extra=0, more=False, offset=1001, gap=False):
+def generate(
+    path, *, extra=0, more=False, offset=1001, gap=False, clipped=False, rate=10_000
+):
     # Synthetic. A pulse spans the converter's 65,536-sample boundary.
     tick = np.arange(100_000)
     gate = (tick % 1000 >= 530) & (tick % 1000 < 550)
     current = np.where(gate, 503 + extra, 3).astype(np.float32) * 1e-6
     if gap:
         current[69_000] = np.nan
+    if clipped:
+        # The current pulse stays intact. A lost marker bit shortens a
+        # window straddling the converter block boundary without losing a rise.
+        gate[65549] = False
     with Writer(str(path)) as w:
         w.source_def(1, "Synthetic")
         for i in [1, 3] if more else [1]:
             w.signal_def(
-                i, 1, SignalType.FSR, DataType.F32, 10_000, name="current", units="A"
+                i, 1, SignalType.FSR, DataType.F32, rate, name="current", units="A"
             )
             w.fsr(i, 1001, current)
-        w.signal_def(2, 1, SignalType.FSR, DataType.U1, 10_000, name="gpi[0]", units="")
+        w.signal_def(2, 1, SignalType.FSR, DataType.U1, rate, name="gpi[0]", units="")
         w.fsr(2, offset, np.packbits(gate, bitorder="little"))
 
 
@@ -67,6 +73,72 @@ class TestJls(unittest.TestCase):
             self.assertEqual(report["marker"][side]["complete_count"], 100)
         self.assertAlmostEqual(report["marker"]["delta_mean_charge_uc"], 1, places=5)
         self.assertEqual(original, [p.read_bytes() for p in inputs])
+
+    def test_exact_duration_over_long_recording(self):
+        source = self.root / "exact.jls"
+        generate(source, rate=1000)
+        run = subprocess.run(
+            [
+                sys.executable,
+                jls_compare.__file__,
+                "--cli",
+                os.environ.get("COULOMBTRAIL", "./coulombtrail"),
+                "--marker-id",
+                "2",
+                "--expect-operations",
+                "100",
+                "--min-operation-us",
+                "20000",
+                "--max-operation-us",
+                "20000",
+                "--budget-ua",
+                "0",
+                "--json",
+                source,
+                source,
+            ],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        marker = json.loads(run.stdout)["marker"]
+        for side in ("before", "after"):
+            self.assertEqual(marker[side]["complete_count"], 100)
+            self.assertEqual(marker[side].get("too_short_count", 0), 0)
+            self.assertEqual(marker[side].get("too_long_count", 0), 0)
+
+    def test_clipped_marker_keeps_count(self):
+        before, after = self.root / "before.jls", self.root / "after.jls"
+        generate(before)
+        generate(after, clipped=True)
+        run = subprocess.run(
+            [
+                sys.executable,
+                jls_compare.__file__,
+                "--cli",
+                os.environ.get("COULOMBTRAIL", "./coulombtrail"),
+                "--marker-id",
+                "2",
+                "--expect-operations",
+                "100",
+                "--min-operation-us",
+                "1950",
+                "--max-operation-us",
+                "2050",
+                "--json",
+                before,
+                after,
+            ],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(run.returncode, 3, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["status"], "review")
+        marker = report["marker"]
+        self.assertEqual(marker["before"].get("too_short_count", 0), 0)
+        self.assertEqual(marker["after"]["complete_count"], 100)
+        self.assertEqual(marker["after"]["too_short_count"], 1)
 
     def test_known_marker_count(self):
         source = self.root / "complete.jls"

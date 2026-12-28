@@ -167,6 +167,9 @@ function validate(r){
  if(r.marker!=null){
   const m=r.marker;
   if(m.budget_uc!=null&&!finite(m.budget_uc))return false;
+  if(m.expect_operations!=null&&(!Number.isSafeInteger(m.expect_operations)||m.expect_operations<1))return false;
+  if([m.min_operation_us,m.max_operation_us].some(x=>x!=null&&(!finite(x)||x<=0)))return false;
+  if(m.min_operation_us!=null&&m.max_operation_us!=null&&m.min_operation_us>m.max_operation_us)return false;
   const validMax=(s,duration)=>{
    if(s.max_operation===undefined)return true; // Earlier schema 1 reports
    if(!s.complete_count)return s.max_operation===null;
@@ -175,6 +178,8 @@ function validate(r){
   };
   const validStats=s=>nums(s,['active_charge_uc','active_duration_s','rest_charge_uc','rest_duration_s'])&&
    ['complete_count','incomplete_count'].every(k=>Number.isSafeInteger(s[k])&&s[k]>=0)&&
+   ['too_short_count','too_long_count'].every(k=>s[k]==null||(Number.isSafeInteger(s[k])&&s[k]>=0))&&
+   (s.too_short_count??0)+(s.too_long_count??0)<=s.complete_count&&
    (s.complete_count?nums(s,['mean_charge_uc','mean_duration_s']):s.mean_charge_uc===null&&s.mean_duration_s===null)&&
    ['active','rest'].every(k=>s[k+'_duration_s']>0?finite(s[k+'_mean_ua']):s[k+'_duration_s']===0&&s[k+'_mean_ua']===null);
   if(typeof m.column!=='string'||!m.column.trim()||!sides.every(k=>validStats(m[k])&&validMax(m[k],r[k]?.duration_s)))return false;
@@ -217,6 +222,15 @@ function showMarker(m){
   ['Incomplete','incomplete_count',n=>n.toLocaleString('en-US')]
  ]){
   row('operations',[label,...traces.map(s=>s[key]==null?'—':format(s[key]))]);
+ }
+ if(m.expect_operations!=null){
+  row('operations',['Expected count',...traces.map(()=>String(m.expect_operations))]);
+ }
+ for(const [label,limit,key] of [
+  ['Below',m.min_operation_us,'too_short_count'],
+  ['Above',m.max_operation_us,'too_long_count']
+ ]){
+  if(limit!=null)row('operations',[label+' '+limit+' µs',...traces.map(s=>String(s[key]??0))]);
  }
  if(traces.some(s=>s.max_operation!==undefined)){
   const peaks=traces.map(s=>s.max_operation);

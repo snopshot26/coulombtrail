@@ -14,7 +14,7 @@ async function checkPicker(samples) {
   const note = {};
   const form = {
     querySelector: selector => selector === 'output' ? note : {},
-    elements: {amplitude:{checked:false}, before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, budgetUC:{value:''}, marker:{value:' D0 '}}
+    elements: {expected:{value:''},lower:{value:''},upper:{value:''},amplitude:{checked:false}, before:{files:[files[0]]}, after:{files:[files[1]]}, budget:{value:''}, budgetUC:{value:''}, marker:{value:' D0 '}}
   };
   const dialog = {addEventListener(){}, close(){}};
   const document = {getElementById: id => ({'ct-form':form, 'ct-dialog':dialog})[id] || {}};
@@ -52,13 +52,39 @@ async function checkPicker(samples) {
   assert.ok(result.groups.some(g => g.after_amplitude_ua > 0));
   assert.deepEqual(result.marker,valid.marker);
   form.elements.amplitude.checked = false;
+  const number = n => ({value:String(n),valueAsNumber:n});
+  form.elements.expected = number(20);
+  form.elements.lower = number(900);
+  form.elements.upper = number(1100);
+  form.onsubmit({preventDefault(){}});
+  await job;
+  assert.equal(result.status,'fail');
+  assert.equal(result.marker.expect_operations,20);
+  assert.equal(result.marker.min_operation_us,900);
+  assert.equal(result.marker.max_operation_us,1100);
+  form.elements.lower = number(1100);
+  form.onsubmit({preventDefault(){}});
+  await job;
+  assert.equal(result.status,'review');
+  assert.equal(result.marker.after.too_short_count,20);
+  form.elements.upper = number(900);
+  form.onsubmit({preventDefault(){}});
+  assert.match(note.textContent,/durations/);
+  form.elements.upper = form.elements.lower = {value:''};
   let reply;
   class CachedWorker {
     terminate() {}
     postMessage() { this.onmessage({data:{report:JSON.stringify(reply)}}); }
   }
   start(document, {loadComparison(report){result = report;}}, CachedWorker);
+  reply = valid;
+  result = undefined;
+  form.onsubmit({preventDefault(){}});
+  assert.equal(result,undefined);
+  assert.match(note.textContent,/Reload/);
+  form.elements.expected = {value:''};
   for (reply of [
+    {...valid, marker:{...valid.marker,min_operation_us:12}},
     {...valid, group_by_amplitude:true},
     {...valid, status:'pass', marker:undefined},
     {...valid, marker:{...valid.marker,column:'D1'}},

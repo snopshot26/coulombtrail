@@ -57,6 +57,7 @@ def convert(source, folder, current_id, marker_id, expected=None):
     dest = folder / (source.name + ".csv")
     with Reader(str(snapshot)) as reader, dest.open("x", encoding="ascii") as out:
         signal = current_signal(reader.signals, current_id)
+        rate = int(signal.sample_rate)
         marked = marker_id is not None
         if marked:
             check_marker(reader.signals, signal, marker_id)
@@ -80,9 +81,10 @@ def convert(source, folder, current_id, marker_id, expected=None):
                     previous = int(bits[-1])
             for i, current in enumerate(values):
                 suffix = f",{bits[i]}" if marked else ""
-                out.write(
-                    f"{(start + i) / signal.sample_rate:.17g},{float(current):.17g}{suffix}\n"
-                )
+                # Form the decimal timestamp from integer ticks. Rounding to
+                # float seconds first can move equal widths across a bound.
+                seconds, fraction = divmod((start + i) * 10**18 // rate, 10**18)
+                out.write(f"{seconds}.{fraction:018d},{float(current):.17g}{suffix}\n")
         if expected is not None and (previous or rises != expected):
             raise ValueError(
                 f"{source.name}: expected {expected} complete operations, saw {rises} starts and final level {previous}"
@@ -113,6 +115,16 @@ def main():
         type=int,
         help="expected complete marker cycles in each capture",
     )
+    p.add_argument(
+        "--min-operation-us",
+        type=float,
+        help="shortest expected marker duration in microseconds",
+    )
+    p.add_argument(
+        "--max-operation-us",
+        type=float,
+        help="longest expected marker duration in microseconds",
+    )
     p.add_argument("--budget-uc", type=float)
     p.add_argument(
         "--json", action="store_true", help="emit only report JSON on stdout"
@@ -130,6 +142,20 @@ def main():
             if not math.isfinite(value):
                 p.error(f"{flag} must be finite")
             cmd.extend([flag, str(value)])
+    for flag, value in (
+        ("-min-operation-us", args.min_operation_us),
+        ("-max-operation-us", args.max_operation_us),
+    ):
+        if value is not None:
+            if args.marker_id is None or not math.isfinite(value) or value <= 0:
+                p.error(f"-{flag} requires --marker-id and a positive finite duration")
+            cmd.extend([flag, str(value)])
+    if (
+        args.min_operation_us is not None
+        and args.max_operation_us is not None
+        and args.min_operation_us > args.max_operation_us
+    ):
+        p.error("minimum duration exceeds maximum duration")
     if args.json:
         cmd.extend(["-json", "-"])
     if args.marker_id is not None:

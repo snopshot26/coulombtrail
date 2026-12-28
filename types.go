@@ -11,6 +11,11 @@ type Options struct {
 	ThresholdUA *float64
 	// Marker names an optional active-high 0/1 column shared by both traces.
 	Marker string
+	// Optional acquisition checks per trace require Marker. Zero disables a
+	// check. Duration bounds in microseconds include both endpoints.
+	ExpectOperations int
+	MinOperationUS   float64
+	MaxOperationUS   float64
 	// GroupByAmplitude also considers mean excess current when grouping pulses.
 	GroupByAmplitude bool
 }

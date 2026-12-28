@@ -45,3 +45,12 @@ assert(win.loadComparison(legacy));
 assert.equal(t.operations.rows.length,4);
 assert.equal(t.gate.textContent,'compared · No budget');
 console.log('Charge budgets, maximum operations and earlier schema 1 reports passed.');
+const timed={...data,status:'review',marker:{...data.marker,expect_operations:20,
+ min_operation_us:900,max_operation_us:1100,after:{...data.marker.after,too_short_count:1}}};
+assert(win.loadComparison(timed));
+assert.deepEqual(values(t.operations.rows[4]),['Expected count','20','20']);
+assert.deepEqual(values(t.operations.rows[5]),['Below 900 µs','0','1']);
+assert.deepEqual(values(t.operations.rows[6]),['Above 1100 µs','0','0']);
+assert(!win.loadComparison({...timed,marker:{...timed.marker,expect_operations:1.5}}));
+assert(!win.loadComparison({...timed,marker:{...timed.marker,min_operation_us:1101}}));
+assert(!win.loadComparison({...timed,marker:{...timed.marker,after:{...timed.marker.after,too_long_count:20}}}));

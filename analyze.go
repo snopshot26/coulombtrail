@@ -156,7 +156,7 @@ func (a *analysis) remember(row [2]float64) {
 
 // integrate uses a left hold on [previous timestamp, current timestamp).
 // An endpoint observation closes the previous interval but has no weight itself.
-func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, marker string) error {
+func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) error {
 	bins := min(overviewSize, a.Samples-1)
 	a.Samples = 0
 	a.Overview = make([][4]float64, bins)
@@ -166,9 +166,9 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, marker string) er
 	var prev [2]float64
 	var charge compensatedSum
 	var onTime float64
-	var operations markerAccumulator
+	operations := newMarkerAccumulator(opts)
 	var clipped, jitter bool
-	digest, err := scan(f, marker, func(t, u, interval float64, high bool) error {
+	digest, err := scan(f, opts.Marker, func(t, u, interval float64, high bool, raw timestamp) error {
 		if a.Samples > 0 {
 			start, current := prev[0], prev[1]
 			dt := t - start
@@ -213,8 +213,8 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, marker string) er
 				return err
 			}
 		}
-		if marker != "" {
-			operations.observe(t, interval, prev[1], high)
+		if opts.Marker != "" {
+			operations.observe(t, interval, prev[1], high, raw)
 		}
 		prev = [2]float64{t, u}
 		a.remember(prev)
@@ -233,13 +233,25 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, marker string) er
 	if err := a.finish(prev[0]); err != nil {
 		return err
 	}
-	if marker != "" {
+	if opts.Marker != "" {
 		a.marker = operations.finish()
 		if a.marker.IncompleteCount > 0 {
 			a.warn("Marker high at a capture boundary. Incomplete operations are excluded from per-operation means.")
 		}
 		if a.marker.CompleteCount == 0 {
 			a.warn("No complete marker operations. Record a low to high to low transition.")
+		}
+		if opts.ExpectOperations > 0 && a.marker.CompleteCount != opts.ExpectOperations {
+			a.warn(fmt.Sprintf("Expected %d complete marker operations, observed %d.", opts.ExpectOperations, a.marker.CompleteCount))
+		}
+		if operations.unchecked {
+			a.warn("Could not check all marker durations. Re-export edge timestamps with shorter decimals or smaller exponents.")
+		}
+		if a.marker.TooShortCount > 0 {
+			a.warn(fmt.Sprintf("Complete marker operations shorter than %g µs: %d.", opts.MinOperationUS, a.marker.TooShortCount))
+		}
+		if a.marker.TooLongCount > 0 {
+			a.warn(fmt.Sprintf("Complete marker operations longer than %g µs: %d.", opts.MaxOperationUS, a.marker.TooLongCount))
 		}
 	}
 	if jitter {
@@ -287,7 +299,7 @@ func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
 	a.Name = filepath.Base(path)
 	a.PeakUA = math.Inf(-1)
 	dt, amps := reservoir{limit: 65536}, reservoir{limit: 65536}
-	digest, err := scan(f, opts.Marker, func(t, u, _ float64, _ bool) error {
+	digest, err := scan(f, opts.Marker, func(t, u, _ float64, _ bool, _ timestamp) error {
 		if a.Samples > 0 {
 			dt.add(t - a.DurationS)
 		}
@@ -315,7 +327,7 @@ func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
 		}
 		a.ThresholdUA = *threshold
 	}
-	if err := a.integrate(f, digest, opts.Marker); err != nil {
+	if err := a.integrate(f, digest, opts); err != nil {
 		return nil, err
 	}
 	return a, nil

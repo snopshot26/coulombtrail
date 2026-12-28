@@ -46,3 +46,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert math.isclose(report["delta_ua"], 2)
         assert report["group_by_amplitude"] and report["marker"]["column"] == "D0"
         assert len(report["groups"]) == 2
+    result = subprocess.run(
+        [
+            cli,
+            "compare",
+            "-marker",
+            "D0",
+            "-expect-operations",
+            "20",
+            "-min-operation-us",
+            "1100",
+            "-json",
+            "-",
+            *pair,
+        ],
+        cwd=root,
+        stdout=subprocess.PIPE,
+    )
+    assert result.returncode == 3
+    assert json.loads(result.stdout)["marker"]["after"]["too_short_count"] == 20

@@ -103,11 +103,15 @@ func header(line []byte, marker string) (columns, error) {
 	return columns{}, errors.New("expected Time or Timestamp with s/ms/us/ns and Current with A/mA/uA/nA, e.g. Timestamp(ms),Current(µA)")
 }
 
-func (c columns) number(s string, scale float64) (float64, error) {
+func (c columns) normalize(s string) string {
 	s = strings.TrimSpace(s)
 	if c.sep != ',' {
 		s = strings.ReplaceAll(s, ",", ".")
 	}
+	return s
+}
+
+func number(s string, scale float64) (float64, error) {
 	n, err := strconv.ParseFloat(s, 64)
 	n *= scale
 	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || strings.ContainsAny(s, "_xX") {
@@ -116,15 +120,22 @@ func (c columns) number(s string, scale float64) (float64, error) {
 	return n, nil
 }
 
-func (c columns) parse(line []byte) (float64, float64, bool, error) {
+// Keep the source decimal for marker edge comparisons. Absolute timestamps
+// can lose significant fractional digits when rounded to float64.
+type timestamp struct {
+	value, scale float64
+	text         string
+}
+
+func (c columns) parse(line []byte) (timestamp, float64, bool, error) {
 	var a, b, bit string
 	if bytes.IndexByte(line, '"') != -1 {
 		fields, err := splitRecord(line, c.sep)
 		if err != nil {
-			return 0, 0, false, err
+			return timestamp{}, 0, false, err
 		}
 		if len(fields) != c.count {
-			return 0, 0, false, csv.ErrFieldCount
+			return timestamp{}, 0, false, csv.ErrFieldCount
 		}
 		a, b = fields[c.time], fields[c.current]
 		if c.marker >= 0 {
@@ -135,7 +146,7 @@ func (c columns) parse(line []byte) (float64, float64, bool, error) {
 		for i := 0; i < c.count; i++ {
 			field, rest, more := bytes.Cut(line, []byte{c.sep})
 			if more != (i+1 < c.count) {
-				return 0, 0, false, csv.ErrFieldCount
+				return timestamp{}, 0, false, csv.ErrFieldCount
 			}
 			if i == c.time {
 				a = string(field)
@@ -149,30 +160,31 @@ func (c columns) parse(line []byte) (float64, float64, bool, error) {
 			line = rest
 		}
 	}
-	t, err := c.number(a, 1)
+	a = c.normalize(a)
+	t, err := number(a, 1)
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("time: %w", err)
+		return timestamp{}, 0, false, fmt.Errorf("time: %w", err)
 	}
-	u, err := c.number(b, c.currentScale)
+	u, err := number(c.normalize(b), c.currentScale)
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("current: %w", err)
+		return timestamp{}, 0, false, fmt.Errorf("current: %w", err)
 	}
 	if math.Abs(u) > 1e12 {
-		return 0, 0, false, errors.New("current exceeds supported magnitude (1 MA)")
+		return timestamp{}, 0, false, errors.New("current exceeds supported magnitude (1 MA)")
 	}
 	if c.marker >= 0 {
 		bit = strings.TrimSpace(bit)
 		if bit != "0" && bit != "1" {
-			return 0, 0, false, fmt.Errorf("marker column %d: expected 0 or 1, got %.48q", c.marker+1, bit)
+			return timestamp{}, 0, false, fmt.Errorf("marker column %d: expected 0 or 1, got %.48q", c.marker+1, bit)
 		}
 	}
-	return t, u, bit == "1", nil
+	return timestamp{t, c.timeScale, a}, u, bit == "1", nil
 }
 
-// scan presents elapsed seconds, microamps, preceding interval in seconds and marker level.
+// scan presents elapsed seconds, microamps, preceding interval in seconds, marker level and source timestamp.
 // Subtract raw timestamps before scaling so equal ticks have equal weights
 // even late in the recording.
-func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, bool) error) ([]byte, error) {
+func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, bool, timestamp) error) ([]byte, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
@@ -195,10 +207,11 @@ func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, 
 			}
 			continue
 		}
-		t, u, high, err := c.parse(line)
+		raw, u, high, err := c.parse(line)
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", row, err)
 		}
+		t := raw.value
 		if n == 0 {
 			origin, prevRaw = t, t
 		}
@@ -211,7 +224,7 @@ func scan(f io.ReadSeeker, marker string, visit func(float64, float64, float64, 
 		if t > 1e9 {
 			return nil, fmt.Errorf("line %d: duration exceeds 1e9 seconds", row)
 		}
-		if err := visit(t, u, interval, high); err != nil {
+		if err := visit(t, u, interval, high, raw); err != nil {
 			return nil, fmt.Errorf("line %d: %w", row, err)
 		}
 		n++

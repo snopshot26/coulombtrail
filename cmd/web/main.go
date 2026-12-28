@@ -70,6 +70,18 @@ func compare(_ js.Value, args []js.Value) any {
 	if len(args) > 5 && args[5].Type() == js.TypeBoolean {
 		opts.GroupByAmplitude = args[5].Bool()
 	}
+	if len(args) > 6 && args[6].Type() == js.TypeObject {
+		checks := args[6]
+		if n := checks.Get("expect_operations"); n.Type() == js.TypeNumber {
+			opts.ExpectOperations = n.Int()
+		}
+		if lower := checks.Get("min_operation_us"); lower.Type() == js.TypeNumber {
+			opts.MinOperationUS = lower.Float()
+		}
+		if upper := checks.Get("max_operation_us"); upper.Type() == js.TypeNumber {
+			opts.MaxOperationUS = upper.Float()
+		}
+	}
 	report, err := ct.CompareStreams(&captures[0], &captures[1], args[0].Get("name").String(), args[1].Get("name").String(), opts)
 	if err != nil {
 		return map[string]any{"error": err.Error()}

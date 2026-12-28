@@ -8,6 +8,9 @@
 #ct-dialog form{display:grid;gap:14px}
 #ct-dialog label{display:grid;gap:4px;color:#b2d6ce;font:500 14px system-ui}
 #ct-dialog input{font:14px system-ui;max-width:100%;box-sizing:border-box;width:100%;border:1px solid #456361;color:white;background:#102527;border-radius:6px;padding:10px}
+#ct-dialog summary{cursor:pointer;color:#a6efca}
+#ct-dialog details[open]{display:grid;gap:10px}
+#ct-dialog details label{margin-top:10px}
 #ct-dialog label.levels{display:flex;align-items:center;gap:8px}
 #ct-dialog input[type=checkbox]{width:auto;accent-color:#a6efca}
 #ct-dialog a{color:#9af0d7;text-decoration:underline}
@@ -28,6 +31,13 @@
 <small id="ct-marker-help">Use the exact header from both files. 1 marks active time and 0 marks rest. Try D0 with the sample pair.</small></label>
 <label>Allowed increase in mean charge per operation (µC, optional)
 <input name="budgetUC" type="number" step="any" placeholder="Requires a marker column"></label>
+<details>
+<summary>Check marker timing</summary>
+<small>Optional checks for each capture. Use the operation marker column above. The D0 sample has 20 complete operations of 1,000 µs each.</small>
+<label>Expected operations<input name="expected" type="number" min="1" step="1" placeholder="20"></label>
+<label>Minimum duration (µs)<input name="lower" type="number" step="any" min="0" placeholder="900"></label>
+<label>Maximum duration (µs)<input name="upper" type="number" step="any" min="0" placeholder="1100"></label>
+</details>
 <label class="levels"><input name="amplitude" type="checkbox">Group pulses by width and amplitude</label>
 <output aria-live="polite"></output>
 <div><button type="submit">Analyze</button> <button type="button" id="ct-stop">Cancel</button></div>
@@ -60,8 +70,24 @@
     const budgetUC = limit(form.elements.budgetUC);
     const amplitude = form.elements.amplitude.checked;
     const marker = form.elements.marker.value.trim();
-    if (budgetUC !== null && !marker) {
-      note.textContent = "Enter a marker column to limit charge per operation.";
+    const checks = {
+      expect_operations: limit(form.elements.expected),
+      min_operation_us: limit(form.elements.lower),
+      max_operation_us: limit(form.elements.upper)
+    };
+    const count = checks.expect_operations;
+    const min = checks.min_operation_us, max = checks.max_operation_us;
+    if (count !== null && (!Number.isSafeInteger(count) || count < 1)) {
+      note.textContent = "Use a positive whole number of operations.";
+      return;
+    }
+    if ([min,max].some(x => x !== null && (!Number.isFinite(x) || x <= 0)) ||
+        (min !== null && max !== null && max < min)) {
+      note.textContent = "Use positive durations with the minimum at or below the maximum.";
+      return;
+    }
+    if ((budgetUC !== null || Object.values(checks).some(x => x !== null)) && !marker) {
+      note.textContent = "Enter a marker column for operation checks.";
       form.elements.marker.focus();
       return;
     }
@@ -82,6 +108,7 @@
           // A cached worker or WebAssembly module may have ignored newer options.
           const markerMatches = marker
             ? report?.marker?.column === marker && report.marker.budget_uc === budgetUC
+              && Object.entries(checks).every(([k,v]) => (report.marker[k] ?? null) === v)
             : report?.marker === undefined;
           if (!markerMatches || report?.budget_ua !== budget || (report?.group_by_amplitude ?? false) !== amplitude) {
             note.textContent = "The analyzer returned different comparison settings. Reload this page and try again.";
@@ -96,7 +123,7 @@
         stop();
         note.textContent = "Could not run the analyzer. Reload this page or try the CLI.";
       };
-      job.postMessage({before,after,budget,marker,budgetUC,amplitude});
+      job.postMessage({before,after,budget,marker,budgetUC,amplitude,checks});
     } catch (error) {
       stop();
       note.textContent = error.message;

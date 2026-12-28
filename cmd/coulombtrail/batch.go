@@ -44,6 +44,9 @@ type batchReport struct {
 type batchMarker struct {
 	Column            string      `json:"column"`
 	BudgetUC          *float64    `json:"budget_uc"`
+	ExpectOperations  int         `json:"expect_operations,omitempty"`
+	MinOperationUS    float64     `json:"min_operation_us,omitempty"`
+	MaxOperationUS    float64     `json:"max_operation_us,omitempty"`
 	DeltaMeanChargeUC *deltaStats `json:"delta_mean_charge_uc"`
 }
 
@@ -59,11 +62,15 @@ type pairResult struct {
 }
 
 type pairMarker struct {
-	BeforeComplete     int      `json:"before_complete"`
-	AfterComplete      int      `json:"after_complete"`
-	BeforeMeanChargeUC *float64 `json:"before_mean_charge_uc"`
-	AfterMeanChargeUC  *float64 `json:"after_mean_charge_uc"`
-	DeltaMeanChargeUC  *float64 `json:"delta_mean_charge_uc"`
+	BeforeComplete      int      `json:"before_complete"`
+	AfterComplete       int      `json:"after_complete"`
+	BeforeTooShortCount int      `json:"before_too_short_count,omitempty"`
+	AfterTooShortCount  int      `json:"after_too_short_count,omitempty"`
+	BeforeTooLongCount  int      `json:"before_too_long_count,omitempty"`
+	AfterTooLongCount   int      `json:"after_too_long_count,omitempty"`
+	BeforeMeanChargeUC  *float64 `json:"before_mean_charge_uc"`
+	AfterMeanChargeUC   *float64 `json:"after_mean_charge_uc"`
+	DeltaMeanChargeUC   *float64 `json:"delta_mean_charge_uc"`
 }
 
 func readBatch(manifest string, opts trail.Options, output string, resamples int) (*batchReport, error) {
@@ -154,10 +161,15 @@ func readBatch(manifest string, opts trail.Options, output string, resamples int
 		currents = append(currents, p.DeltaUA)
 		if m := r.Marker; m != nil {
 			if report.Marker == nil {
-				report.Marker = &batchMarker{Column: m.Column, BudgetUC: m.BudgetUC}
+				report.Marker = &batchMarker{
+					Column: m.Column, BudgetUC: m.BudgetUC, ExpectOperations: m.ExpectOperations,
+					MinOperationUS: m.MinOperationUS, MaxOperationUS: m.MaxOperationUS,
+				}
 			}
 			p.Marker = &pairMarker{
 				BeforeComplete: m.Before.CompleteCount, AfterComplete: m.After.CompleteCount,
+				BeforeTooShortCount: m.Before.TooShortCount, AfterTooShortCount: m.After.TooShortCount,
+				BeforeTooLongCount: m.Before.TooLongCount, AfterTooLongCount: m.After.TooLongCount,
 				BeforeMeanChargeUC: m.Before.MeanChargeUC, AfterMeanChargeUC: m.After.MeanChargeUC,
 				DeltaMeanChargeUC: m.DeltaMeanChargeUC,
 			}
@@ -229,6 +241,7 @@ func (r *batchReport) writeText(out io.Writer) error {
 	show("Mean current change", "µA", &r.DeltaUA)
 	if r.Marker != nil {
 		show(fmt.Sprintf("Marker %q mean charge change", r.Marker.Column), "µC per operation", r.Marker.DeltaMeanChargeUC)
+		printMarkerChecks(w, r.Marker.ExpectOperations, r.Marker.MinOperationUS, r.Marker.MaxOperationUS)
 	}
 	if r.Bootstrap != nil {
 		r.Bootstrap.writeText(w)

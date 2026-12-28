@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -129,7 +131,7 @@ func TestManyZeroChargeOperations(t *testing.T) {
 	const count = 70000
 	var m markerAccumulator
 	for i := 0; i <= count*2; i++ {
-		m.observe(float64(i), float64(min(i, 1)), 0, i%2 != 0)
+		m.observe(float64(i), float64(min(i, 1)), 0, i%2 != 0, timestamp{})
 	}
 	stats := m.finish()
 	if stats.CompleteCount != count || stats.IncompleteCount != 0 || stats.MeanChargeUC == nil {
@@ -154,4 +156,151 @@ func TestQuotedTSVEmptyFields(t *testing.T) {
 		t.Fatalf("unexpected result for empty unused channel: %v, %v", r, err)
 	}
 	near(t, *r.Marker.Before.MeanChargeUC, 1)
+}
+
+func TestMarkerAcquisitionChecks(t *testing.T) {
+	capture := func(levels string) []byte {
+		var data bytes.Buffer
+		fmt.Fprintln(&data, "Time(s),D0,Current(uA)")
+		for i, bit := range strings.Repeat("0", 200) + levels {
+			fmt.Fprintf(&data, "%d.%d,%c,2\n", i/10, i%10, bit)
+		}
+		return data.Bytes()
+	}
+	// Decimal seconds near 20 s give duration roundoff in both directions.
+	good := capture("011001100")
+	opts := Options{Marker: "D0", ExpectOperations: 2, MinOperationUS: 200000, MaxOperationUS: 200000}
+	r, err := CompareBytes(good, good, opts)
+	if err != nil || r.Status != "compared" {
+		t.Fatalf("inclusive bounds: %v %+v", err, r)
+	}
+	budget := -1.
+	opts.BudgetUC = &budget
+	// The mean duration and operation count still match. Check individual runs.
+	r, err = CompareBytes(good, capture("010011100"), opts)
+	if err != nil || r.Status != "review" || len(r.Warnings) != 2 ||
+		!strings.Contains(r.Warnings[0], "After: Complete marker operations shorter than 200000 µs: 1") ||
+		!strings.Contains(r.Warnings[1], "After: Complete marker operations longer than 200000 µs: 1") {
+		t.Fatalf("duration warnings: %v %+v", err, r)
+	}
+	m := r.Marker
+	if m.After.TooShortCount != 1 || m.After.TooLongCount != 1 || m.After.CompleteCount != 2 {
+		t.Fatalf("wrong counts: %+v", m.After)
+	}
+	near(t, *m.After.MeanChargeUC, .4)
+	near(t, m.After.MaxOperation.ChargeUC, .6)
+	near(t, *m.DeltaMeanChargeUC, 0)
+	// A clipped last operation must count as neither complete nor too short.
+	r, err = CompareBytes(capture("011000011"), good, opts)
+	if err != nil || r.Status != "review" || len(r.Warnings) != 2 ||
+		!strings.Contains(r.Warnings[1], "Before: Expected 2 complete marker operations, observed 1") ||
+		r.Marker.Before.IncompleteCount != 1 || r.Marker.Before.TooShortCount != 0 {
+		t.Fatalf("missing edge: %v %+v", err, r)
+	}
+	r, err = CompareBytes(good, capture("010011100"), Options{Marker: "D0"})
+	if err != nil || r.Status != "compared" {
+		t.Fatalf("default mode: %v %+v", err, r)
+	}
+	data, err := json.Marshal(r.Marker)
+	if err != nil || bytes.Contains(data, []byte("expect_operations")) || bytes.Contains(data, []byte("operation_us")) || bytes.Contains(data, []byte("too_")) {
+		t.Fatalf("unexpected default fields: %v %s", err, data)
+	}
+}
+
+func TestInvalidMarkerChecks(t *testing.T) {
+	for _, opts := range []Options{
+		{ExpectOperations: 1}, {MinOperationUS: 1}, {MaxOperationUS: 1},
+		{Marker: "D0", ExpectOperations: -1}, {Marker: "D0", MinOperationUS: -1},
+		{Marker: "D0", MaxOperationUS: math.Inf(1)}, {Marker: "D0", MinOperationUS: math.NaN()},
+		{Marker: "D0", MinOperationUS: 2, MaxOperationUS: 1},
+	} {
+		if _, err := CompareBytes(nil, nil, opts); err == nil || strings.Contains(err.Error(), "before:") {
+			t.Errorf("%+v should fail before reading inputs: %v", opts, err)
+		}
+	}
+}
+
+func TestMarkerBoundsIgnoreTimestampOrigin(t *testing.T) {
+	capture := func(origin, period int) []byte {
+		var data bytes.Buffer
+		fmt.Fprintln(&data, "Time(s),D0,Current(uA)")
+		for i := 0; i < 200; i++ {
+			bit := 0
+			if i%period == 1 {
+				bit = 1
+			}
+			fmt.Fprintf(&data, "%d.%03d,%d,2\n", origin, i, bit)
+		}
+		return data.Bytes()
+	}
+	budget := 0.
+	for _, tc := range []struct {
+		origin, period int
+		minUS, maxUS   float64
+		short, long    int
+		status         string
+	}{
+		{0, 10, 1000, 1000, 0, 0, "pass"},
+		{20, 10, 1000, 1000, 0, 0, "pass"},
+		{1700000000, 10, 1000, 1000, 0, 0, "pass"},
+		{1700000000, 200, 1000.05, 0, 1, 0, "review"},
+		{1700000000, 200, 0, 999.95, 0, 1, "review"},
+	} {
+		raw := capture(tc.origin, tc.period)
+		r, err := CompareBytes(raw, raw, Options{Marker: "D0", MinOperationUS: tc.minUS, MaxOperationUS: tc.maxUS, BudgetUC: &budget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []MarkerStats{r.Marker.Before, r.Marker.After} {
+			if r.Status != tc.status || m.CompleteCount != 200/tc.period || m.TooShortCount != tc.short || m.TooLongCount != tc.long {
+				t.Errorf("%+v: got %s, %+v", tc, r.Status, m)
+			}
+		}
+	}
+}
+
+func TestExpectedOperationsSafeInteger(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("int already limits counts to safe values")
+	}
+	maxSafe := int64(1<<53 - 1)
+	opts := Options{Marker: "D0", ExpectOperations: int(maxSafe)}
+	if err := opts.validateMarkerChecks(); err != nil {
+		t.Fatal(err)
+	}
+	opts.ExpectOperations++
+	if _, err := CompareBytes(nil, nil, opts); err == nil || !strings.Contains(err.Error(), "-expect-operations") {
+		t.Fatalf("unsafe integer accepted: %v", err)
+	}
+}
+
+func TestMarkerDecimalEdges(t *testing.T) {
+	// The quoted decimal comma and exponent must survive normalization.
+	capture := func(rise string) []byte {
+		var data bytes.Buffer
+		fmt.Fprintf(&data, "Time(ns);D0;Current(uA)\n-1000;0;2\n%q;1;2\n", rise)
+		for i := 1; i <= 100; i++ {
+			fmt.Fprintf(&data, "%d;0;2\n", i*1000)
+		}
+		return data.Bytes()
+	}
+	opts := Options{Marker: "D0", MinOperationUS: 1, MaxOperationUS: 1}
+	r, err := CompareBytes(capture("1,0e-6"), capture("-1,1E-6"), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Status != "review" || len(r.Warnings) != 1 || r.Marker.After.TooLongCount != 1 {
+		t.Fatalf("expected only the edge beyond 1 fs to be flagged: %v", r.Warnings)
+	}
+	for _, rise := range []string{"1e-100000", strings.Repeat("0", 129)} {
+		raw := capture(rise)
+		r, err := CompareBytes(raw, raw, opts)
+		if err != nil || r.Status != "review" || len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "Could not check") {
+			t.Fatalf("unchecked edges need review: %v %+v", err, r)
+		}
+		r, err = CompareBytes(raw, raw, Options{Marker: "D0", ExpectOperations: 1})
+		if err != nil || r.Status != "compared" {
+			t.Fatalf("count-only check: %v %+v", err, r)
+		}
+	}
 }

@@ -51,6 +51,9 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	if options.BudgetUC != nil && options.Marker == "" {
 		return nil, fmt.Errorf("-budget-uc requires -marker")
 	}
+	if err := options.validateMarkerChecks(); err != nil {
+		return nil, err
+	}
 	a, err := analyze(left, before, options)
 	if err != nil {
 		return nil, fmt.Errorf("before: %w", err)
@@ -79,7 +82,11 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	}
 	r.BudgetUA = applyBudget(options.BudgetUA, &r.DeltaUA)
 	if options.Marker != "" {
-		m := &MarkerComparison{Column: options.Marker, Before: a.marker, After: b.marker}
+		m := &MarkerComparison{
+			Column: options.Marker, Before: a.marker, After: b.marker,
+			ExpectOperations: options.ExpectOperations,
+			MinOperationUS:   options.MinOperationUS, MaxOperationUS: options.MaxOperationUS,
+		}
 		if m.Before.MeanChargeUC != nil && m.After.MeanChargeUC != nil {
 			delta := *m.After.MeanChargeUC - *m.Before.MeanChargeUC
 			m.DeltaMeanChargeUC = &delta

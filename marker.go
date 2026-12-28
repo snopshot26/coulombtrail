@@ -1,10 +1,45 @@
 package coulombtrail
 
+import (
+	"fmt"
+	"math"
+	"math/big"
+	"strconv"
+	"strings"
+)
+
+func (o Options) validateMarkerChecks() error {
+	if o.ExpectOperations == 0 && o.MinOperationUS == 0 && o.MaxOperationUS == 0 {
+		return nil
+	}
+	if o.Marker == "" {
+		return fmt.Errorf("-expect-operations, -min-operation-us and -max-operation-us require -marker")
+	}
+	if o.ExpectOperations < 0 {
+		return fmt.Errorf("-expect-operations must be positive when set")
+	}
+	if int64(o.ExpectOperations) > 1<<53-1 {
+		return fmt.Errorf("-expect-operations cannot exceed 9007199254740991 for exact browser reporting")
+	}
+	for _, us := range []float64{o.MinOperationUS, o.MaxOperationUS} {
+		if us < 0 || math.IsNaN(us) || math.IsInf(us, 0) {
+			return fmt.Errorf("operation duration bounds must be positive and finite when set")
+		}
+	}
+	if o.MaxOperationUS > 0 && o.MinOperationUS > o.MaxOperationUS {
+		return fmt.Errorf("-min-operation-us cannot exceed -max-operation-us")
+	}
+	return nil
+}
+
 // MarkerComparison compares gross charge per complete active-high operation.
 // The delta is unavailable if either side has no complete operation.
 type MarkerComparison struct {
 	Column            string      `json:"column"`
 	BudgetUC          *float64    `json:"budget_uc"`
+	ExpectOperations  int         `json:"expect_operations,omitempty"`
+	MinOperationUS    float64     `json:"min_operation_us,omitempty"`
+	MaxOperationUS    float64     `json:"max_operation_us,omitempty"`
 	Before            MarkerStats `json:"before"`
 	After             MarkerStats `json:"after"`
 	DeltaMeanChargeUC *float64    `json:"delta_mean_charge_uc"`
@@ -22,6 +57,8 @@ type Operation struct {
 type MarkerStats struct {
 	CompleteCount   int        `json:"complete_count"`
 	IncompleteCount int        `json:"incomplete_count"`
+	TooShortCount   int        `json:"too_short_count,omitempty"`
+	TooLongCount    int        `json:"too_long_count,omitempty"`
 	MeanChargeUC    *float64   `json:"mean_charge_uc"`
 	MeanDurationS   *float64   `json:"mean_duration_s"`
 	MaxOperation    *Operation `json:"max_operation"`
@@ -54,10 +91,60 @@ type markerAccumulator struct {
 	restCharge, restTime         compensatedSum
 	completeCharge, completeTime compensatedSum
 	complete, incomplete         int
+	minUS, maxUS                 *big.Rat
+	startText                    string
+	unchecked                    bool
+	tooShort, tooLong            int
 	maximum                      Operation
 }
 
-func (m *markerAccumulator) observe(t, dt, current float64, high bool) {
+func newMarkerAccumulator(opts Options) markerAccumulator {
+	// Compare against the same decimal bounds printed in reports. Keep a
+	// fixed 1 fs allowance for formatting, independent of the capture clock.
+	bound := func(us float64, direction int64) *big.Rat {
+		if us == 0 {
+			return nil
+		}
+		r, _ := new(big.Rat).SetString(strconv.FormatFloat(us, 'g', -1, 64))
+		return r.Add(r, big.NewRat(direction, 1e9))
+	}
+	return markerAccumulator{minUS: bound(opts.MinOperationUS, -1), maxUS: bound(opts.MaxOperationUS, 1)}
+}
+
+func edgeTime(s string) (*big.Rat, bool) {
+	// Bound the work even for a small decimal with a huge negative exponent.
+	if len(s) > 128 {
+		return nil, false
+	}
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		exp, err := strconv.Atoi(s[i+1:])
+		if err != nil || exp < -512 || exp > 512 {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(s)
+}
+
+func (m *markerAccumulator) checkDuration(end timestamp) {
+	start, okStart := edgeTime(m.startText)
+	stop, okStop := edgeTime(end.text)
+	if !okStart || !okStop {
+		m.unchecked = true
+		return
+	}
+	// All supported units have an integer number of ticks per second.
+	usPerTick := big.NewRat(1e6, int64(math.Round(1/end.scale)))
+	us := stop.Sub(stop, start)
+	us.Mul(us, usPerTick)
+	if m.minUS != nil && us.Cmp(m.minUS) < 0 {
+		m.tooShort++
+	}
+	if m.maxUS != nil && us.Cmp(m.maxUS) > 0 {
+		m.tooLong++
+	}
+}
+
+func (m *markerAccumulator) observe(t, dt, current float64, high bool, raw timestamp) {
 	// The previous current and bit apply until this edge. The first
 	// observation is at elapsed time zero and has no preceding interval.
 	if m.high {
@@ -74,6 +161,7 @@ func (m *markerAccumulator) observe(t, dt, current float64, high bool) {
 	}
 	if high {
 		m.start = t
+		m.startText = raw.text
 		m.runCharge = compensatedSum{}
 		m.runTime = compensatedSum{}
 	} else if m.start == 0 {
@@ -81,6 +169,9 @@ func (m *markerAccumulator) observe(t, dt, current float64, high bool) {
 	} else {
 		if m.complete == 0 || m.runCharge.sum > m.maximum.ChargeUC {
 			m.maximum = Operation{StartS: m.start, EndS: t, ChargeUC: m.runCharge.sum}
+		}
+		if m.minUS != nil || m.maxUS != nil {
+			m.checkDuration(raw)
 		}
 		m.complete++
 		m.completeCharge.add(m.runCharge.sum)
@@ -109,6 +200,8 @@ func (m markerAccumulator) finish() MarkerStats {
 		MaxOperation:    maximum,
 		CompleteCount:   m.complete,
 		IncompleteCount: m.incomplete,
+		TooShortCount:   m.tooShort,
+		TooLongCount:    m.tooLong,
 		MeanChargeUC:    ratio(m.completeCharge.sum, float64(m.complete)),
 		MeanDurationS:   ratio(m.completeTime.sum, float64(m.complete)),
 		ActiveChargeUC:  m.activeCharge.sum,
