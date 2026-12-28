@@ -130,6 +130,8 @@ The analyzer integrates current over sample intervals, estimates a quiet floor a
 
 The [analysis notes](USAGE.md) explain thresholds, rejected gaps and quality warnings. To reproduce the browser build, run `sh web/build.sh` with Python 3 and Go installed. Serve `docs/` over HTTP. The [WebAssembly test](web/test-wasm.cjs) compares the live engine with native Go on the same CSV files.
 
+For byte comparisons with the published page, match the [build](.github/workflows/check.yml) commit, Git history depth (one commit), Go toolchain and compression library. Start with a clean checkout. The sample ZIP uses fixed timestamps and file permissions. The Go WebAssembly module includes build information.
+
 ## Verify a release
 
 [Distribution checks](https://github.com/snopshot26/coulombtrail/actions/workflows/distribution.yml) rebuild the archives and compare every attached file byte for byte on release publication. The package test runs the actual binaries on Linux and macOS (x86-64 and ARM64) and Windows (x86-64). It checks a known change in current and a failing budget on the generated capture pair.
