@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "goal": "firmware",
+  "before": {
+    "sha256": "285ce3e25b104994a7bb23095079232c129230cb295f2c79ddf4da37345ec1e1",
+    "source": "operator",
+    "board": "demo",
+    "firmware": "reference",
+    "scenario": "20 periodic events over 10 seconds",
+    "supply_v": 3.0,
+    "sample_rate_hz": 10000,
+    "channel": "I1",
+    "time_unit": "ms",
+    "current_unit": "uA",
+    "marker": "D0",
+    "duty_cycle": 0.002,
+    "expected_operations": 20
+  },
+  "after": {
+    "sha256": "08a75224659c227f2680ecf79a69076b5b64d34e1b09a8c5c20a6206dd471e83",
+    "source": "operator",
+    "board": "demo",
+    "firmware": "candidate",
+    "scenario": "20 periodic events over 10 seconds",
+    "supply_v": 3.0,
+    "sample_rate_hz": 10000,
+    "channel": "I1",
+    "time_unit": "ms",
+    "current_unit": "uA",
+    "marker": "D0",
+    "duty_cycle": 0.002,
+    "expected_operations": 20
+  }
+}

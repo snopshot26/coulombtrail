@@ -32,6 +32,20 @@ Put flags before paths. The optional absolute threshold in µA must exceed both 
 
 Use `-json -` for JSON alone on stdout. Requested reports are written even on exit 1 or 3.
 
+### Verify the experiment before applying a budget
+
+From the repository checkout, use the synthetic pair created above with its [local conditions file](examples/conditions/demo.json).
+
+```sh
+./coulombtrail compare -conditions examples/conditions/demo.json -marker D0 -budget-ua 3 -json checked.json demo/before.csv demo/after.csv
+```
+
+The example returns **pass** with 20 complete operations per recording and an increase of 2 µA. For your own captures, follow the [field guide and decision table](examples/conditions/README.md). Bind the exact original bytes to the correct sides. Select the same active-high column with `-marker`. Use a separate workload log to establish how many complete operations to expect.
+
+A different setup, a missing declaration, a repeated file or unverified work gives **review** even if the current drops. Without a selected marker the count cannot be checked. Incorrect digests, conflicting units or malformed declarations give **exit 2**. The supplied voltage is a nominal setting. The analyzer reports current and charge only.
+
+`-conditions` applies to one `compare` call. `batch` rejects this flag. Omitting the flag preserves the original signal and budget checks.
+
 ### Separate pulses with similar widths
 
 Use `-group-by-amplitude` when pulses last about as long but draw visibly different currents above the floor.
@@ -204,6 +218,7 @@ This assumes mostly quiet time. High duty can bias the floor and hide pulses. Ov
 The single-pair report uses schema 1 with units in field names. Times are relative to each capture's first observation.
 
 - The optional [`warning_details` array](WARNINGS.md) gives a stable code, scope, measurements and recommended action for each entry of `warnings`. Batch reports include it on each affected pair.
+- For a checked comparison, `conditions` adds `version` and `goal`. The report omits private setup labels and digests. Categorical setup warnings identify a `field`, `code`, `scope` and `action` without numeric evidence. See [condition codes](examples/conditions/README.md#review-codes).
 - Root fields are `schema`, `status`, nullable `budget_ua`, `delta_ua`, `extra_uc_per_hour`, `warnings`, `before`, `after` and `groups`.
 - With `Options{GroupByAmplitude: true}` or `-group-by-amplitude`, both single-pair and batch JSON include `group_by_amplitude: true` at the root. Single-pair groups also include `before_amplitude_ua` and `after_amplitude_ua` for the sides present. All these fields are omitted in default mode.
 - With `Options{Marker: "D0"}` or `-marker D0`, the additional root field `marker` contains `column`, nullable `budget_uc`, `before`, `after` and `delta_mean_charge_uc` (after minus before). It is omitted by default.
@@ -215,6 +230,8 @@ The single-pair report uses schema 1 with units in field names. Times are relati
 - First event windows give `start_s`, exclusive `end_s`, excess `charge_uc`, `truncated` and raw `samples` as [seconds, µA]. A rolling buffer keeps 2,112 observations with up to 64 additional context samples. Long pulses may show only their tail. The integral always uses the full event. More than 96 pulse groups per file stops analysis in either mode.
 
 Import `github.com/snopshot26/coulombtrail`. Call `Compare(beforePath, afterPath, Options{})` for seekable files or `CompareBytes(beforeCSV, afterCSV, Options{})` for in-memory slices. Both return `(*Report, error)`. Set `Options.BudgetUA`, `Options.BudgetUC` and `Options.ThresholdUA` using pointers to finite float64 values. A nil pointer leaves a limit unset. Set `Options.Marker` when using `Options.BudgetUC` or any acquisition check. Set `Options.ExpectOperations` (int), `Options.MinOperationUS` and `Options.MaxOperationUS` (float64) to enable checks. In Go, zero leaves a check disabled. Read the maximum from `report.Marker.Before.MaxOperation` or `report.Marker.After.MaxOperation` after checking for nil. Check status even when the error is nil. Use `WriteHTML(writer, report)` or the standard JSON encoder. Run `go test ./...` and `go vet ./...` to verify changes.
+
+For an optional conditions check, pass the local JSON reader to `ParseConditions(reader)`. Handle its error before setting `Options.Conditions` to the returned pointer. A nil pointer disables this check. `Compare`, `CompareBytes` and `CompareStreams` all verify the same bindings and return no report on invalid input.
 
 ## Build portable CLI archives
 

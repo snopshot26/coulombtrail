@@ -69,6 +69,11 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	r.GroupByAmplitude = options.GroupByAmplitude
 	r.Keysight = options.Keysight
 	r.ExtraUCPerHour = r.DeltaUA * 3600
+	if options.Conditions != nil {
+		if err := options.Conditions.check(r, a, b, options); err != nil {
+			return nil, fmt.Errorf("conditions: %w", err)
+		}
+	}
 	applyBudget := func(limit, delta *float64) *float64 {
 		if limit == nil {
 			return nil

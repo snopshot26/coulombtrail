@@ -255,12 +255,18 @@ func keysightHeader(s *bufio.Scanner) (float64, error) {
 	return period, nil
 }
 
+// The digest covers the original bytes before decoding or normalization.
+type scanResult struct {
+	digest                  []byte
+	timeScale, currentScale float64
+}
+
 // scan presents elapsed seconds, microamps, preceding interval in seconds, marker level and source timestamp.
 // Subtract raw timestamps before scaling so equal ticks have equal weights
 // even late in the recording.
-func scan(f io.ReadSeeker, opts Options, visit func(float64, float64, float64, bool, timestamp) error) ([]byte, error) {
+func scan(f io.ReadSeeker, opts Options, visit func(float64, float64, float64, bool, timestamp) error) (scanResult, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, err
+		return scanResult{}, err
 	}
 	digest := sha256.New()
 	s := bufio.NewScanner(io.TeeReader(f, digest))
@@ -272,7 +278,7 @@ func scan(f io.ReadSeeker, opts Options, visit func(float64, float64, float64, b
 		var err error
 		period, err = keysightHeader(s)
 		if err != nil {
-			return nil, err
+			return scanResult{}, err
 		}
 		row = 4
 		c = columns{sep: ',', count: 2, time: 0, current: 1, marker: -1, timeScale: 1, currentScale: 1e6}
@@ -287,13 +293,13 @@ func scan(f io.ReadSeeker, opts Options, visit func(float64, float64, float64, b
 			var err error
 			c, err = header(line, opts.Marker)
 			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", row, err)
+				return scanResult{}, fmt.Errorf("line %d: %w", row, err)
 			}
 			continue
 		}
 		raw, u, high, err := c.parse(line)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", row, err)
+			return scanResult{}, fmt.Errorf("line %d: %w", row, err)
 		}
 		t := raw.value
 		if n == 0 {
@@ -303,25 +309,25 @@ func scan(f io.ReadSeeker, opts Options, visit func(float64, float64, float64, b
 		prevRaw = t
 		t = (t - origin) * c.timeScale
 		if n > 0 && t <= prev {
-			return nil, fmt.Errorf("line %d: timestamps must increase strictly; check export precision", row)
+			return scanResult{}, fmt.Errorf("line %d: timestamps must increase strictly; check export precision", row)
 		}
 		if period > 0 && n > 0 && (interval < period-period*1e-6 || interval > period+period*1e-6) {
-			return nil, fmt.Errorf("line %d: interval %g s disagrees with Sampling Period %g s", row, interval, period)
+			return scanResult{}, fmt.Errorf("line %d: interval %g s disagrees with Sampling Period %g s", row, interval, period)
 		}
 		if t > 1e9 {
-			return nil, fmt.Errorf("line %d: duration exceeds 1e9 seconds", row)
+			return scanResult{}, fmt.Errorf("line %d: duration exceeds 1e9 seconds", row)
 		}
 		if err := visit(t, u, interval, high, raw); err != nil {
-			return nil, fmt.Errorf("line %d: %w", row, err)
+			return scanResult{}, fmt.Errorf("line %d: %w", row, err)
 		}
 		n++
 		prev = t
 	}
 	if err := s.Err(); err != nil {
-		return nil, fmt.Errorf("line %d: %w", row+1, err)
+		return scanResult{}, fmt.Errorf("line %d: %w", row+1, err)
 	}
 	if n < 2 {
-		return nil, errors.New("need a header and at least two samples")
+		return scanResult{}, errors.New("need a header and at least two samples")
 	}
-	return digest.Sum(nil), nil
+	return scanResult{digest.Sum(nil), c.timeScale, c.currentScale}, nil
 }

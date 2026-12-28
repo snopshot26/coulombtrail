@@ -1,9 +1,25 @@
 package coulombtrail
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 )
+
+// MarshalJSON leaves numeric evidence out of purely categorical checks.
+// Keep real zero measurements in the original schema 1 representation.
+func (d WarningDetail) MarshalJSON() ([]byte, error) {
+	if d.Field != "" && d.Rule == "" {
+		return json.Marshal(struct {
+			Code   string `json:"code"`
+			Scope  string `json:"scope"`
+			Field  string `json:"field"`
+			Action string `json:"action"`
+		}{d.Code, d.Scope, d.Field, d.Action})
+	}
+	type detail WarningDetail
+	return json.Marshal(detail(d))
+}
 
 // Keep the legacy message and its evidence together until Compare assigns a side.
 type warning struct {
@@ -31,13 +47,7 @@ func (a *analysis) checkMarker(ops markerAccumulator, opts Options) {
 			Action: "Check the marker channel and capture both edges of a full operation.",
 		})
 	}
-	if opts.ExpectOperations > 0 && m.CompleteCount != opts.ExpectOperations {
-		a.warn(fmt.Sprintf("Expected %d complete marker operations, observed %d.", opts.ExpectOperations, m.CompleteCount), WarningDetail{
-			Code: "marker_count", Metric: "complete runs", Unit: "operations",
-			Measured: float64(m.CompleteCount), Rule: "=", Expected: float64(opts.ExpectOperations),
-			Action: "Compare marker edges with the workload log and check for skipped or repeated work.",
-		})
-	}
+	a.checkCount(int64(opts.ExpectOperations))
 	if ops.unchecked > 0 {
 		a.warn("Could not check all marker durations. Re-export edge timestamps with shorter decimals or smaller exponents.", WarningDetail{
 			Code: "marker_duration_unchecked", Metric: "unchecked durations", Unit: "operations",
@@ -98,4 +108,16 @@ func (a *analysis) checkGroups() {
 			Action: "Recapture at a higher sample rate to resolve short pulses.",
 		})
 	}
+}
+
+func (a *analysis) checkCount(expected int64) {
+	m := a.marker
+	if expected > 0 && int64(m.CompleteCount) != expected {
+		a.warn(fmt.Sprintf("Expected %d complete marker operations, observed %d.", expected, m.CompleteCount), WarningDetail{
+			Code: "marker_count", Metric: "complete runs", Unit: "operations",
+			Measured: float64(m.CompleteCount), Rule: "=", Expected: float64(expected),
+			Action: "Compare marker edges with the workload log and check for skipped or repeated work.",
+		})
+	}
+
 }

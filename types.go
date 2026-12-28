@@ -20,6 +20,8 @@ type Options struct {
 	GroupByAmplitude bool
 	// Keysight confirms seconds and amperes for 14585A Channel 2 waveforms.
 	Keysight bool
+	// Conditions requests a setup and workload check for this specific pair.
+	Conditions *Conditions
 }
 
 // Report is the versioned, self-contained representation shared by JSON and HTML.
@@ -37,12 +39,14 @@ type Report struct {
 	Keysight         bool              `json:"keysight,omitempty"`
 	GroupByAmplitude bool              `json:"group_by_amplitude,omitempty"`
 	// WarningDetails follows Warnings in order. Older reports omit it.
-	WarningDetails []WarningDetail `json:"warning_details,omitempty"`
+	WarningDetails []WarningDetail   `json:"warning_details,omitempty"`
+	Conditions     *ConditionSummary `json:"conditions,omitempty"`
 }
 
 // WarningDetail explains one review condition. Rule describes the acceptable
 // relation between Measured and Expected. Pair differences also give both raw
-// measurements in PairUnit. Use Code and Scope for automation, Status for gates.
+// measurements in PairUnit. Categorical conditions have a Field and no Rule
+// or numeric evidence. Use Code and Scope for automation, Status for gates.
 type WarningDetail struct {
 	Code     string  `json:"code"`
 	Scope    string  `json:"scope"`
@@ -55,6 +59,7 @@ type WarningDetail struct {
 	After    float64 `json:"after,omitempty"`
 	PairUnit string  `json:"pair_unit,omitempty"`
 	Action   string  `json:"action"`
+	Field    string  `json:"field,omitempty"`
 }
 
 // Trace summarizes the original intervals. Overview rows contain elapsed

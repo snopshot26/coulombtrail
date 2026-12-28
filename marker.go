@@ -112,7 +112,7 @@ func newMarkerAccumulator(opts Options) markerAccumulator {
 	return markerAccumulator{minUS: bound(opts.MinOperationUS, -1), maxUS: bound(opts.MaxOperationUS, 1)}
 }
 
-func edgeTime(s string) (*big.Rat, bool) {
+func boundedDecimal(s string) (*big.Rat, bool) {
 	// Bound the work even for a small decimal with a huge negative exponent.
 	if len(s) > 128 {
 		return nil, false
@@ -127,8 +127,8 @@ func edgeTime(s string) (*big.Rat, bool) {
 }
 
 func (m *markerAccumulator) checkDuration(end timestamp) {
-	start, okStart := edgeTime(m.startText)
-	stop, okStop := edgeTime(string(end.text))
+	start, okStart := boundedDecimal(m.startText)
+	stop, okStop := boundedDecimal(string(end.text))
 	if !okStart || !okStop {
 		m.unchecked++
 		return

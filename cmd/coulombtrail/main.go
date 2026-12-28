@@ -19,7 +19,7 @@ const keysightUnits = "Keysight 14585A Channel 2 input in seconds and amperes."
 
 const usage = `Usage:
   coulombtrail demo [-out demo]
-  coulombtrail compare [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
+  coulombtrail compare [-conditions file] [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
   coulombtrail batch [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N]] [-bootstrap N] [-json path|-] pairs.csv
 
 Batch expects a before,after header and at least two distinct pairs.
@@ -27,6 +27,7 @@ Paths are relative to the manifest. Every pair must meet the limits.
 With 10+ independent pairs, -bootstrap adds descriptive 95% intervals
 for mean changes (1000–100000 resamples, at most 10000000 pair draws).
 
+Use -conditions with compare to verify a local setup file for this pair.
 Use -keysight to confirm 14585A Channel 2 inputs in seconds and amperes (no marker).
 Use -group-by-amplitude to distinguish similar widths by mean excess current.
 Use -marker with the name of an active-high 0/1 column in both captures.
@@ -126,7 +127,7 @@ func reportTarget(path string) (os.FileInfo, string, error) {
 	return info, name, err
 }
 
-func checkPaths(paths []string) error {
+func checkPaths(paths []string, inputs int) error {
 	type entry struct {
 		info os.FileInfo
 		name string
@@ -136,7 +137,7 @@ func checkPaths(paths []string) error {
 		var info os.FileInfo
 		var name string
 		var err error
-		if i < 2 {
+		if i < inputs {
 			info, err = os.Stat(path)
 		} else {
 			info, name, err = reportTarget(path)
@@ -144,7 +145,7 @@ func checkPaths(paths []string) error {
 		if err != nil {
 			return err
 		}
-		if i >= 2 {
+		if i >= inputs {
 			for j, other := range seen {
 				if name == other.name && os.SameFile(info, other.info) {
 					return fmt.Errorf("output %q conflicts with %q", path, paths[j])
@@ -207,10 +208,17 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	}
 	flags.Func("min-operation-us", "minimum duration", duration(&opts.MinOperationUS))
 	flags.Func("max-operation-us", "maximum duration", duration(&opts.MaxOperationUS))
-	var html string
+	var html, conditions string
 	var resamples int
 	nargs := 1
 	if flags.Name() == "compare" {
+		flags.Func("conditions", "local experiment settings for this pair", func(path string) error {
+			if path == "" || conditions != "" {
+				return errors.New("provide one conditions file")
+			}
+			conditions = path
+			return nil
+		})
 		flags.StringVar(&html, "html", "", "HTML report path")
 		nargs = 2
 	} else {
@@ -248,13 +256,26 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		return batch(flags.Arg(0), opts, *js, resamples, out)
 	}
 	paths := append([]string{}, flags.Args()...)
+	if conditions != "" {
+		f, err := os.Open(conditions)
+		if err != nil {
+			return 2, err
+		}
+		opts.Conditions, err = trail.ParseConditions(f)
+		closeErr := f.Close()
+		if err != nil || closeErr != nil {
+			return 2, fmt.Errorf("conditions: %w", errors.Join(err, closeErr))
+		}
+		paths = append(paths, conditions)
+	}
+	inputs := len(paths)
 	if html != "" {
 		paths = append(paths, html)
 	}
 	if *js != "" && *js != "-" {
 		paths = append(paths, *js)
 	}
-	if err := checkPaths(paths); err != nil {
+	if err := checkPaths(paths, inputs); err != nil {
 		return 2, err
 	}
 	r, err := trail.Compare(flags.Arg(0), flags.Arg(1), opts)
@@ -278,6 +299,9 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 			}
 		}
 		fmt.Fprintf(out, "%s  %.6g → %.6g µA  (%+.6g µA, %+.6g µC/h)\n", r.Status, r.Before.MeanUA, r.After.MeanUA, displayDelta(r.DeltaUA), displayDelta(r.ExtraUCPerHour))
+		if r.Conditions != nil {
+			fmt.Fprintf(out, "Conditions checked for %s comparison.\n", r.Conditions.Goal)
+		}
 		fmt.Fprintf(out, "Background %+.6g µA\n", displayDelta(r.After.BackgroundUA-r.Before.BackgroundUA))
 		if r.Marker != nil {
 			if r.BudgetUA != nil {
@@ -385,6 +409,10 @@ func printWarnings(out io.Writer, indent string, messages []string, details []tr
 			continue // Older schema 1 reports have messages only.
 		}
 		d := details[i]
+		if d.Field != "" && d.Rule == "" {
+			fmt.Fprintf(out, "%s  [%s/%s] %s. %s\n", indent, d.Scope, d.Code, d.Field, d.Action)
+			continue
+		}
 		value := fmt.Sprintf("%.6g", d.Measured)
 		if value == fmt.Sprintf("%.6g", d.Expected) {
 			value = fmt.Sprintf("%g", d.Measured)

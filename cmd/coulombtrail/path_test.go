@@ -73,7 +73,7 @@ func TestDanglingReportAlias(t *testing.T) {
 	if err := os.Symlink(target, alias); err != nil {
 		t.Skip(err)
 	}
-	if err := checkPaths([]string{dir, dir, target, alias}); err == nil {
+	if err := checkPaths([]string{dir, dir, target, alias}, 2); err == nil {
 		t.Fatal("accepted dangling alias of missing report")
 	}
 }

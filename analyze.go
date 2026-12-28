@@ -89,6 +89,7 @@ func (g *train) estimatePeriod() float64 {
 
 type analysis struct {
 	Trace
+	input            scanResult
 	marker           MarkerStats
 	trains           []*train
 	groupByAmplitude bool
@@ -155,7 +156,7 @@ func (a *analysis) remember(row [2]float64) {
 
 // integrate uses a left hold on [previous timestamp, current timestamp).
 // An endpoint observation closes the previous interval but has no weight itself.
-func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) error {
+func (a *analysis) integrate(f io.ReadSeeker, opts Options) error {
 	bins := min(overviewSize, a.Samples-1)
 	a.Samples = 0
 	a.Overview = make([][4]float64, bins)
@@ -168,7 +169,7 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) err
 	operations := newMarkerAccumulator(opts)
 	var highBoundaries int
 	var jitter float64
-	digest, err := scan(f, opts, func(t, u, interval float64, high bool, raw timestamp) error {
+	input, err := scan(f, opts, func(t, u, interval float64, high bool, raw timestamp) error {
 		if a.Samples > 0 {
 			start, current := prev[0], prev[1]
 			dt := t - start
@@ -223,7 +224,7 @@ func (a *analysis) integrate(f io.ReadSeeker, checksum []byte, opts Options) err
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(checksum, digest) {
+	if !bytes.Equal(a.input.digest, input.digest) {
 		return errors.New("CSV changed during analysis")
 	}
 	// A final rising edge is clipped even though it has no measured duration.
@@ -282,7 +283,7 @@ func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
 	a.Name = filepath.Base(path)
 	a.PeakUA = math.Inf(-1)
 	dt, amps := reservoir{limit: 65536}, reservoir{limit: 65536}
-	digest, err := scan(f, opts, func(t, u, _ float64, _ bool, _ timestamp) error {
+	input, err := scan(f, opts, func(t, u, _ float64, _ bool, _ timestamp) error {
 		if a.Samples > 0 {
 			dt.add(t - a.DurationS)
 		}
@@ -310,7 +311,8 @@ func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
 		}
 		a.ThresholdUA = *threshold
 	}
-	if err := a.integrate(f, digest, opts); err != nil {
+	a.input = input
+	if err := a.integrate(f, opts); err != nil {
 		return nil, err
 	}
 	return a, nil
