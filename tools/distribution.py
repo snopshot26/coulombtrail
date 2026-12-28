@@ -1,14 +1,17 @@
 """Rebuild release assets from a clean checkout in a new directory."""
 
 import argparse
+import gzip
 import hashlib
 import tempfile
 import zipfile
 from pathlib import Path
 
+import numpy as np
+from pyjls import Reader
+
 import build_cli
 from repeat_example import make_series
-from test_jls_compare import generate
 
 
 def archive(dest, entries):
@@ -58,6 +61,33 @@ def example(period, baseline, offset, change=0):
     return ("\n".join(rows) + "\n").encode("ascii")
 
 
+def verified_fixture(dest, extra):
+    # The asynchronous JLS writer can interleave its blocks differently on
+    # each run. Ship a fixed capture and check both signals before packaging.
+    frozen = Path(__file__).with_name("fixtures") / (dest.name + ".gz")
+    payload = gzip.decompress(frozen.read_bytes())
+    dest.write_bytes(payload)
+    with Reader(str(dest)) as recording:
+        for id_ in (1, 2):
+            signal = recording.signals[id_]
+            if (signal.length, signal.sample_rate, signal.sample_id_offset) != (
+                100_000,
+                10_000,
+                1001,
+            ):
+                raise ValueError(f"unexpected clock in {dest.name}, signal {id_}")
+        samples = recording.fsr(1, 0, 100_000)
+        bits = np.unpackbits(recording.fsr(2, 0, 100_000), bitorder="little")
+        phase = np.arange(100_000) % 1000
+        active = (phase >= 530) & (phase < 550)
+        expected = np.where(active, 503 + extra, 3).astype(np.float32) * 1e-6
+        if not np.array_equal(bits, active) or not np.array_equal(samples, expected):
+            raise ValueError(f"unexpected signal in {dest.name}")
+    if dest.read_bytes() != payload:
+        raise ValueError(f"fixture required recovery: {dest.name}")
+    return payload
+
+
 def build(dest, tmp):
     build_cli.build(dest)
     archive(
@@ -88,8 +118,7 @@ def build(dest, tmp):
         for p in ("tools/jls_compare.py", "tools/test_jls_compare.py", "USAGE.md")
     }
     for name, extra in (("before.jls", 0), ("after.jls", 500)):
-        tools[name] = tmp / name
-        generate(tmp / name, extra=extra)
+        tools[name] = verified_fixture(tmp / name, extra)
     archive(dest / "joulescope-tools.zip", tools)
 
 
