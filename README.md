@@ -44,6 +44,8 @@ A clipped marker can make the mean charge look better. In **Compare CSVs**, ente
 
 Choose bounds from the firmware's expected behavior and the sample interval. A count and duration check cannot detect every gap or a fixed time offset between channels.
 
+In the current checkout, the CLI [breaks down the change in mean current](USAGE.md#explain-the-change-in-mean-current). In this demo, both builds run two operations per second. The extra 1 µC each accounts for all +2 µA. If the count falls, check for skipped work before claiming savings.
+
 ## Measure a firmware operation, even below the pulse threshold
 
 Select **Compare CSVs** and use the files from the [sample ZIP](https://snopshot26.github.io/coulombtrail/sample.zip). Enter `D0` under **Operation marker column**. You can also inspect **Marked operations** in the preloaded example.

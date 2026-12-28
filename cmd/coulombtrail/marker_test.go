@@ -135,3 +135,47 @@ func TestInvalidMarkerCheckFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestCurrentChangeCLI(t *testing.T) {
+	dir := t.TempDir()
+	capture := func(name, bits string) string {
+		var data bytes.Buffer
+		fmt.Fprintln(&data, "Time(s),Current(uA),D0")
+		for i, bit := range bits + strings.Repeat("0", 96) {
+			fmt.Fprintf(&data, "%d,2,%c\n", i, bit)
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data.Bytes(), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	before := capture("base.csv", "01010")
+	after := capture("missed.csv", "01000")
+	empty := capture("empty.csv", "00000")
+	for _, tc := range []struct {
+		after string
+		check bool
+		code  int
+		text  string
+	}{
+		{after, false, 0, "rate -0.02 µA, charge per operation +0 µA"},
+		{after, true, 3, "[after/marker_count]"},
+		{empty, false, 3, "Rate and charge split unavailable"},
+	} {
+		args := []string{"compare", "-marker", "D0", "-budget-ua", "0"}
+		if tc.check {
+			args = append(args, "-expect-operations", "2")
+		}
+		var out bytes.Buffer
+		code, err := run(append(args, before, tc.after), &out)
+		if err != nil || code != tc.code {
+			t.Fatalf("%d %v %s", code, err, out.String())
+		}
+		for _, want := range []string{tc.text, "Fewer complete operations", "skipped work", "marker low", "Do not add pulse groups"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("missing %q: %s", want, out.String())
+			}
+		}
+	}
+}

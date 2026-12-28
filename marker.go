@@ -43,6 +43,45 @@ type MarkerComparison struct {
 	Before            MarkerStats `json:"before"`
 	After             MarkerStats `json:"after"`
 	DeltaMeanChargeUC *float64    `json:"delta_mean_charge_uc"`
+	// Older schema 1 reports omit the current breakdown.
+	CurrentChange *MarkerCurrentChange `json:"current_change,omitempty"`
+}
+
+// MarkerCurrentChange partitions the change in whole-recording mean current
+// into CompleteUA + IncompleteUA + RestUA. Only CompleteUA splits further,
+// into RateUA + ChargeUA. Both terms are nil without two measured means.
+// All charges are gross, including any work concurrent with the marker.
+type MarkerCurrentChange struct {
+	BeforeRateHz    float64  `json:"before_rate_hz"`
+	AfterRateHz     float64  `json:"after_rate_hz"`
+	CompleteUA      float64  `json:"complete_ua"`
+	RateUA          *float64 `json:"rate_ua"`
+	ChargeUA        *float64 `json:"charge_ua"`
+	IncompleteUA    float64  `json:"incomplete_ua"`
+	RestUA          float64  `json:"rest_ua"`
+	FewerOperations bool     `json:"fewer_operations"`
+}
+
+func (m *MarkerComparison) currentChange(beforeS, afterS float64) *MarkerCurrentChange {
+	a, b := m.Before, m.After
+	f0 := float64(a.CompleteCount) / beforeS
+	f1 := float64(b.CompleteCount) / afterS
+	change := &MarkerCurrentChange{
+		BeforeRateHz:    f0,
+		AfterRateHz:     f1,
+		CompleteUA:      b.CompleteChargeUC/afterS - a.CompleteChargeUC/beforeS,
+		IncompleteUA:    b.IncompleteChargeUC/afterS - a.IncompleteChargeUC/beforeS,
+		RestUA:          b.RestChargeUC/afterS - a.RestChargeUC/beforeS,
+		FewerOperations: b.CompleteCount < a.CompleteCount,
+	}
+	if a.MeanChargeUC != nil && b.MeanChargeUC != nil {
+		// Average the two orders of changing rate and charge. This splits
+		// the interaction equally and reversing the pair negates both terms.
+		rate := (f1 - f0) * (*a.MeanChargeUC + *b.MeanChargeUC) / 2
+		charge := (f0 + f1) * (*b.MeanChargeUC - *a.MeanChargeUC) / 2
+		change.RateUA, change.ChargeUA = &rate, &charge
+	}
+	return change
 }
 
 // Operation records gross charge over [StartS, EndS) in elapsed seconds.
@@ -86,6 +125,9 @@ type MarkerStats struct {
 	RestChargeUC    float64    `json:"rest_charge_uc"`
 	RestDurationS   float64    `json:"rest_duration_s"`
 	RestMeanUA      *float64   `json:"rest_mean_ua"`
+	// These two totals partition ActiveChargeUC.
+	CompleteChargeUC   float64 `json:"complete_charge_uc"`
+	IncompleteChargeUC float64 `json:"incomplete_charge_uc"`
 }
 
 // Kahan summation keeps long captures from drifting across the budget.
@@ -109,6 +151,7 @@ type markerAccumulator struct {
 	activeCharge, activeTime     compensatedSum
 	restCharge, restTime         compensatedSum
 	completeCharge, completeTime compensatedSum
+	incompleteCharge             compensatedSum
 	complete, incomplete         int
 	minUS, maxUS                 *big.Rat
 	startText                    string
@@ -203,6 +246,8 @@ func (m *markerAccumulator) closeRun(t float64, raw timestamp, clippedEnd bool) 
 	complete := m.start != 0 && !clippedEnd
 	if !complete {
 		m.incomplete++
+		// Keep small clipped runs even when the active total is much larger.
+		m.incompleteCharge.add(m.runCharge.sum)
 	} else {
 		if m.complete == 0 || m.runCharge.sum > m.maximum.ChargeUC {
 			m.maximum = Operation{StartS: m.start, EndS: t, ChargeUC: m.runCharge.sum}
@@ -256,5 +301,8 @@ func (m *markerAccumulator) stats() MarkerStats {
 		RestChargeUC:    m.restCharge.sum,
 		RestDurationS:   m.restTime.sum,
 		RestMeanUA:      ratio(m.restCharge.sum, m.restTime.sum),
+
+		CompleteChargeUC:   m.completeCharge.sum,
+		IncompleteChargeUC: m.incompleteCharge.sum,
 	}
 }

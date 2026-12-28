@@ -151,6 +151,7 @@ func CompareStreamsContext(ctx context.Context, left, right io.ReadSeeker, befor
 			delta := *m.After.MeanChargeUC - *m.Before.MeanChargeUC
 			m.DeltaMeanChargeUC = &delta
 		}
+		m.CurrentChange = m.currentChange(a.DurationS, b.DurationS)
 		m.BudgetUC = applyBudget(options.BudgetUC, m.DeltaMeanChargeUC)
 		r.Marker = m
 	}

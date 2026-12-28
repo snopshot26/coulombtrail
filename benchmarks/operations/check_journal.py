@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from fractions import Fraction
 import json
 from math import fsum
 from pathlib import Path
@@ -32,6 +33,57 @@ def check_side(side, journal, samples):
             )
         ):
             raise ValueError(f"{side} event {i}: {row}")
+
+
+def check_current_change(report, before, after):
+    """Rebuild the split from exact GPIO intervals and two change orders."""
+    marker = report["marker"]
+    change = marker["current_change"]
+    means = []
+    for side, samples in (("before", before), ("after", after)):
+        ref = calculate(samples)
+        seconds = (Fraction(samples[-1][0]) - Fraction(samples[0][0])) / 1000
+        full = sum(q for _, _, q, complete in ref["events"] if complete)
+        clipped = ref["active_charge_uc"] - full
+        low = ref["rest_charge_uc"]
+        stats = marker[side]
+        rate = ref["complete_count"] / seconds
+        if not all(
+            (
+                matches(stats["complete_charge_uc"], full),
+                matches(stats["incomplete_charge_uc"], clipped),
+                matches(stats["rest_charge_uc"], low),
+                matches(report[side]["mean_ua"], (full + clipped + low) / seconds),
+                matches(change[side + "_rate_hz"], rate),
+            )
+        ):
+            raise ValueError(f"{side}: charge partition or rate")
+        means.append(
+            (
+                full / seconds,
+                clipped / seconds,
+                low / seconds,
+                rate,
+                ref["mean_charge_uc"],
+            )
+        )
+    (c0, i0, l0, f0, q0), (c1, i1, l1, f1, q1) = means
+    rate = cost = None
+    if q0 is not None and q1 is not None:
+        rate = ((f1 * q0 - c0) + (c1 - f0 * q1)) / 2
+        cost = ((f0 * q1 - c0) + (c1 - f1 * q0)) / 2
+    for key, expected in (
+        ("complete_ua", c1 - c0),
+        ("incomplete_ua", i1 - i0),
+        ("rest_ua", l1 - l0),
+        ("rate_ua", rate),
+        ("charge_ua", cost),
+    ):
+        if not matches(change[key], expected):
+            raise ValueError(f"{key}: {change[key]} vs {expected}")
+    total = change["complete_ua"] + change["incomplete_ua"] + change["rest_ua"]
+    if not matches(total, report["delta_ua"]):
+        raise ValueError("marker contributions disagree with whole recording")
 
 
 def reconstruct(side, rows, stats):
@@ -109,6 +161,7 @@ def verify(binary, directory):
             rows = list(reader)
         journal = iter(rows)
         report = json.loads(p.stdout)
+        check_current_change(report, first, samples)
         for side, data in (("before", first), ("after", samples)):
             check_side(side, journal, data)
             reconstruct(side, [r for r in rows if r[0] == side], report["marker"][side])

@@ -155,6 +155,23 @@ In the browser, choose **Compare CSVs**, select both files and enter `D0` in **O
 - A run already high at the first sample or still high at the last counts as incomplete, including a final rising edge. An always-high trace has one incomplete run. Any incomplete run or a trace without a complete operation triggers **review** (exit 3). Mean charge and mean duration use complete operations only.
 - Active and rest totals include all high and low intervals respectively, including measured portions of incomplete operations. Each level's mean current equals its charge divided by its duration. The two charges sum to the overall measured charge. The marker counts all current during the operation, including background and concurrent tasks. Pulse families can overlap those intervals, so adding their contributions again would double-count charge.
 
+### Explain the change in mean current
+
+Run the single-pair command above. Look for **Mean current change** in the CLI or `marker.current_change` in JSON. In the demo, the rate stays at 2 operations/s and gross charge increases by 1 µC per operation. All +2 µA comes from the change in charge per operation. The marker-low contribution stays flat.
+
+Each side partitions the measured charge into `complete_charge_uc`, `incomplete_charge_uc` and `rest_charge_uc`. The first two sum to active charge. The third covers all low intervals, which can include unrelated tasks. For each part, divide charge by the **full duration of that recording**, then subtract before from after. The three differences `complete_ua`, `incomplete_ua` and `rest_ua` sum to `delta_ua` up to rounding. Keep pulse groups and their background estimate separate. Adding them would count the same samples twice.
+
+The complete contribution is a product of rate f (complete count / full duration) and mean charge q per complete operation. When both means exist, split the product change equally between the two possible orders of changing f and q. Subscripts 0 and 1 mean before and after.
+
+| Part of `complete_ua` | Contribution in µA |
+| --- | --- |
+| `rate_ua` | (f₁ − f₀) × (q₀ + q₁) / 2 |
+| `charge_ua` | (q₁ − q₀) × (f₀ + f₁) / 2 |
+
+The two parts replace `complete_ua` in the sum. Swapping recordings reverses both signs. The rates appear as `before_rate_hz` and `after_rate_hz`. If either recording has no complete run, the split fields are `null` and the verdict is **review**. The combined complete contribution is still measurable, with zero total complete charge on a side with no complete runs.
+
+**Check the work count first.** `fewer_operations` means the after recording contains fewer complete runs. Check the recording lengths, digital edges and workload log. A budget can pass despite skipped work. Use `-expect-operations` or [check the capture conditions](#verify-the-experiment-before-applying-a-budget) to require the expected count. Gross charge includes concurrent activity. Attribution to individual tasks needs independent evidence. Without a marker, only the waveform and its pulse families are available.
+
 ### Export every marker run
 
 Use `-operations` with `compare -marker` to inspect individual operations. The demo writes 40 data rows, first the 20 runs from **before**, then the 20 from **after**.
@@ -244,6 +261,7 @@ The single-pair report uses schema 1 with units in field names. Times are relati
 - Each marker side has `complete_count`, `incomplete_count`, `mean_charge_uc`, `mean_duration_s`, `active_charge_uc`, `active_duration_s`, `active_mean_ua`, `rest_charge_uc`, `rest_duration_s` and `rest_mean_ua`. A level with zero duration has null mean current. With no complete operation, both per-operation means and their charge comparison are null.
 - With acquisition checks enabled, `marker` includes the supplied `expect_operations`, `min_operation_us` and `max_operation_us` settings. Each side reports `too_short_count` and `too_long_count` when nonzero. In batch JSON, settings appear on the root marker and each pair’s marker prefixes these counts with `before_` or `after_`.
 - Each marker side also has `max_operation` with `start_s`, exclusive `end_s` and gross `charge_uc`. This field is null when there are no complete operations. Older schema 1 reports may omit `max_operation` and `budget_uc`.
+- Single-pair reports include the [current breakdown](#explain-the-change-in-mean-current) in `marker.current_change` (`report.Marker.CurrentChange` in Go) and complete and incomplete charge totals on each side. Older schema 1 reports can omit these fields.
 - Each trace has `name`, `samples`, `duration_s`, `interval_us`, `mean_ua`, `background_ua`, `floor_ua`, `threshold_ua`, `peak_ua` and `overview`. Up to 1,000 equal time bins store [start seconds, minimum µA, maximum µA, weighted mean µA].
 - Groups are sorted by absolute change. Each has a local `id`, `duration_us`, nullable `period_ms`, `before_count`, `after_count`, `before_ua`, `after_ua`, `delta_ua`, `before_window` and `after_window`. Matched groups use after timing. Missing sides have null windows and zero contribution.
 - First event windows give `start_s`, exclusive `end_s`, excess `charge_uc`, `truncated` and raw `samples` as [seconds, µA]. A rolling buffer keeps 2,112 observations with up to 64 additional context samples. Long pulses may show only their tail. The integral always uses the full event. More than 96 pulse groups per file stops analysis in either mode.

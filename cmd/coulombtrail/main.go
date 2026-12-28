@@ -425,6 +425,21 @@ func printMarker(out io.Writer, m *trail.MarkerComparison) {
 		fmt.Fprintf(out, "  (%+.6g µC)", displayDelta(*m.DeltaMeanChargeUC))
 	}
 	fmt.Fprintln(out)
+	if c := m.CurrentChange; c != nil {
+		fmt.Fprintf(out, "  Complete operations/s  %.6g → %.6g\n", c.BeforeRateHz, c.AfterRateHz)
+		if c.FewerOperations {
+			fmt.Fprintln(out, "  Fewer complete operations. Check for skipped work before claiming savings.")
+		}
+		fmt.Fprintf(out, "  Mean current change  complete %+.6g µA, incomplete %+.6g µA, marker low %+.6g µA\n",
+			displayDelta(c.CompleteUA), displayDelta(c.IncompleteUA), displayDelta(c.RestUA))
+		if c.RateUA != nil && c.ChargeUA != nil {
+			fmt.Fprintf(out, "    Complete split  rate %+.6g µA, charge per operation %+.6g µA\n",
+				displayDelta(*c.RateUA), displayDelta(*c.ChargeUA))
+		} else {
+			fmt.Fprintln(out, "    Rate and charge split unavailable. Both captures need complete operations.")
+		}
+		fmt.Fprintln(out, "  Windows include concurrent work. Do not add pulse groups or background.")
+	}
 	printMarkerChecks(out, m.ExpectOperations, m.MinOperationUS, m.MaxOperationUS)
 	if m.BudgetUC != nil {
 		printLimit(out, "  Mean charge", "µC per operation", m.DeltaMeanChargeUC, *m.BudgetUC)
@@ -435,6 +450,9 @@ func printMarker(out io.Writer, m *trail.MarkerComparison) {
 			fmt.Fprintf(out, "    Highest charge  %.6g µC from %g to %g s\n", op.ChargeUC, op.StartS, op.EndS)
 		}
 		fmt.Fprintf(out, "    Active  %.6g µC in %.6g s, mean %s\n", side.ActiveChargeUC, side.ActiveDurationS, formatValue(side.ActiveMeanUA, "µA"))
+		if m.CurrentChange != nil {
+			fmt.Fprintf(out, "      Complete %.6g µC, incomplete %.6g µC\n", side.CompleteChargeUC, side.IncompleteChargeUC)
+		}
 		fmt.Fprintf(out, "    Rest    %.6g µC in %.6g s, mean %s\n", side.RestChargeUC, side.RestDurationS, formatValue(side.RestMeanUA, "µA"))
 	}
 }
