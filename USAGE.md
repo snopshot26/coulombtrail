@@ -11,7 +11,7 @@ go build -o coulombtrail ./cmd/coulombtrail
 
 The last command deliberately exits 1. Both synthetic captures have 10 s at 10 kHz, a 3 µA floor and a 4 mA excess for 2 ms every second. The second adds 1 mA for 1 ms every 500 ms. The 20 new pulses add 20 µC in 10 s. The mean rises from 11 to 13 µA, equivalent to an extra 7,200 µC per hour **if the workload repeats**.
 
-The demo command refuses to overwrite existing captures. Report files replace previous outputs on successful writes. Use distinct paths in existing directories. Single-pair reports include source basenames and raw samples.
+The demo command refuses to overwrite existing captures. JSON and HTML reports replace previous outputs on successful writes. An [operation CSV](#export-every-marker-run) always requires a new path. Use distinct paths in existing directories. Single-pair reports include source basenames and raw samples.
 
 ## Compare captures
 
@@ -155,6 +155,25 @@ In the browser, choose **Compare CSVs**, select both files and enter `D0` in **O
 - A run already high at the first sample or still high at the last counts as incomplete, including a final rising edge. An always-high trace has one incomplete run. Any incomplete run or a trace without a complete operation triggers **review** (exit 3). Mean charge and mean duration use complete operations only.
 - Active and rest totals include all high and low intervals respectively, including measured portions of incomplete operations. Each level's mean current equals its charge divided by its duration. The two charges sum to the overall measured charge. The marker counts all current during the operation, including background and concurrent tasks. Pulse families can overlap those intervals, so adding their contributions again would double-count charge.
 
+### Export every marker run
+
+Use `-operations` with `compare -marker` to inspect individual operations. The demo writes 40 data rows, first the 20 runs from **before**, then the 20 from **after**.
+
+```sh
+./coulombtrail compare -marker D0 -operations runs.csv -json summary.json demo/before.csv demo/after.csv
+```
+
+```csv
+side,index,start_s,end_s,duration_s,charge_uc,complete,clipped_start,clipped_end
+before,1,0.3,0.301,0.001,0.003,true,false,false
+```
+
+The index starts at 1 on each side and includes incomplete runs. Start and exclusive end are elapsed seconds from that capture's first sample. Duration sums the measured intervals. Gross charge in µC includes concurrent activity and can be negative. A missing rising edge sets `clipped_start`. A missing falling edge sets `clipped_end`. Both can be true on the same row. A final rising edge has zero duration and charge. A side that stays low has no rows.
+
+For each side, select `complete=true` to reconstruct the operation count, arithmetic mean charge and highest signed charge. Keep the first exact tie. With no complete rows the mean and maximum are unavailable. Sum **all** rows for active charge. See the [independent interval controls](benchmarks/operations/README.md) and run `python3 benchmarks/operations/check_journal.py --cli ./coulombtrail` from a checkout to verify the CSV.
+
+Use a new file in an existing directory on a filesystem that supports hard links. The CLI streams into a temporary file there and publishes it without overwriting an existing name. Reserve disk space for every row. The journal is available on exits 0, 1 and 3. On exit 2 discard any other reports, which are written separately. Interrupting the comparison with Ctrl+C discards the staged journal. Forced termination can leave a hidden temporary file. The flag rejects `-` and is unavailable in `batch`. Omitting it keeps only the compact summary.
+
 ### Check the marker capture
 
 If the workload repeats a known number of times, check each capture before using the charge results. The demo has 20 operations lasting 1,000 µs each.
@@ -232,6 +251,8 @@ The single-pair report uses schema 1 with units in field names. Times are relati
 Import `github.com/snopshot26/coulombtrail`. Call `Compare(beforePath, afterPath, Options{})` for seekable files or `CompareBytes(beforeCSV, afterCSV, Options{})` for in-memory slices. Both return `(*Report, error)`. Set `Options.BudgetUA`, `Options.BudgetUC` and `Options.ThresholdUA` using pointers to finite float64 values. A nil pointer leaves a limit unset. Set `Options.Marker` when using `Options.BudgetUC` or any acquisition check. Set `Options.ExpectOperations` (int), `Options.MinOperationUS` and `Options.MaxOperationUS` (float64) to enable checks. In Go, zero leaves a check disabled. Read the maximum from `report.Marker.Before.MaxOperation` or `report.Marker.After.MaxOperation` after checking for nil. Check status even when the error is nil. Use `WriteHTML(writer, report)` or the standard JSON encoder. Run `go test ./...` and `go vet ./...` to verify changes.
 
 For an optional conditions check, pass the local JSON reader to `ParseConditions(reader)`. Handle its error before setting `Options.Conditions` to the returned pointer. A nil pointer disables this check. `Compare`, `CompareBytes` and `CompareStreams` all verify the same bindings and return no report on invalid input.
+
+Use `CompareContext(ctx, beforePath, afterPath, opts, sink)` or `CompareStreamsContext(ctx, left, right, beforeName, afterName, opts, sink)` for cancellation and optional streaming. A non-nil `func(OperationEvent) error` sink requires a marker. It runs synchronously for each event and can return an error to stop. Treat all rows as tentative until the comparison returns a nil error. Input digests and conditions can still fail after the last event. Cancellation is checked between reads and events. A blocked reader or callback must return before cancellation can take effect.
 
 ## Build portable CLI archives
 

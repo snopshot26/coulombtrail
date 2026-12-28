@@ -2,6 +2,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,8 +11,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
+	"syscall"
 
 	trail "github.com/snopshot26/coulombtrail"
 )
@@ -19,7 +23,7 @@ const keysightUnits = "Keysight 14585A Channel 2 input in seconds and amperes."
 
 const usage = `Usage:
   coulombtrail demo [-out demo]
-  coulombtrail compare [-conditions file] [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N]] [-json path|-] [-html path] before.csv after.csv
+  coulombtrail compare [-conditions file] [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N] [-operations file.csv]] [-json path|-] [-html path] before.csv after.csv
   coulombtrail batch [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N]] [-bootstrap N] [-json path|-] pairs.csv
 
 Batch expects a before,after header and at least two distinct pairs.
@@ -31,6 +35,7 @@ Use -conditions with compare to verify a local setup file for this pair.
 Use -keysight to confirm 14585A Channel 2 inputs in seconds and amperes (no marker).
 Use -group-by-amplitude to distinguish similar widths by mean excess current.
 Use -marker with the name of an active-high 0/1 column in both captures.
+Use -operations with compare and -marker to stream all high runs to a new CSV.
 Optional checks with -marker for compare and batch request review on mismatch.
 -expect-operations N requires exactly N complete operations per capture.
 -min-operation-us N and -max-operation-us N set inclusive duration bounds
@@ -208,10 +213,17 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	}
 	flags.Func("min-operation-us", "minimum duration", duration(&opts.MinOperationUS))
 	flags.Func("max-operation-us", "maximum duration", duration(&opts.MaxOperationUS))
-	var html, conditions string
+	var html, conditions, operations string
 	var resamples int
 	nargs := 1
 	if flags.Name() == "compare" {
+		flags.Func("operations", "new operation CSV path", func(path string) error {
+			if path == "" || path == "-" || operations != "" {
+				return errors.New("provide one new file path for -operations")
+			}
+			operations = path
+			return nil
+		})
 		flags.Func("conditions", "local experiment settings for this pair", func(path string) error {
 			if path == "" || conditions != "" {
 				return errors.New("provide one conditions file")
@@ -275,26 +287,51 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	if *js != "" && *js != "-" {
 		paths = append(paths, *js)
 	}
+	if operations != "" {
+		if opts.Marker == "" {
+			return 2, errors.New("-operations requires -marker")
+		}
+		paths = append(paths, operations)
+	}
 	if err := checkPaths(paths, inputs); err != nil {
 		return 2, err
+	}
+	if operations != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
+		defer stop()
+		return compareOperations(ctx, operations, flags.Arg(0), flags.Arg(1), opts, func(r *trail.Report) (int, error) {
+			w := bufio.NewWriter(out)
+			code, err := writeComparison(w, r, html, *js)
+			if err != nil {
+				return 2, err
+			}
+			if err := w.Flush(); err != nil {
+				return 2, err
+			}
+			return code, nil
+		})
 	}
 	r, err := trail.Compare(flags.Arg(0), flags.Arg(1), opts)
 	if err != nil {
 		return 2, err
 	}
+	return writeComparison(out, r, html, *js)
+}
+
+func writeComparison(out io.Writer, r *trail.Report, html, js string) (int, error) {
 	if html != "" {
 		if err := save(html, func(w io.Writer) error { return trail.WriteHTML(w, r) }); err != nil {
 			return 2, err
 		}
 	}
 	encode := func(w io.Writer) error { return json.NewEncoder(w).Encode(r) }
-	if *js == "-" {
+	if js == "-" {
 		if err := encode(out); err != nil {
 			return 2, err
 		}
 	} else {
-		if *js != "" {
-			if err := save(*js, encode); err != nil {
+		if js != "" {
+			if err := save(js, encode); err != nil {
 				return 2, err
 			}
 		}

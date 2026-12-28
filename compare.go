@@ -2,6 +2,7 @@ package coulombtrail
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"math"
@@ -16,6 +17,14 @@ const BudgetTolerance = 1e-9
 // Compare reads each seekable CSV twice and produces a bounded-size report.
 // Incomplete or malformed captures return an error instead of a budget verdict.
 func Compare(before, after string, options Options) (*Report, error) {
+	return CompareContext(context.Background(), before, after, options, nil)
+}
+
+// CompareContext is the file-based equivalent of CompareStreamsContext.
+func CompareContext(ctx context.Context, before, after string, options Options, sink OperationSink) (*Report, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	left, err := os.Open(before)
 	if err != nil {
 		return nil, err
@@ -26,7 +35,7 @@ func Compare(before, after string, options Options) (*Report, error) {
 		return nil, err
 	}
 	defer right.Close()
-	return CompareStreams(left, right, before, after, options)
+	return CompareStreamsContext(ctx, left, right, before, after, options, sink)
 }
 
 // CompareBytes runs the same analyzer on CSV data held in memory.
@@ -37,6 +46,33 @@ func CompareBytes(before, after []byte, opts Options) (*Report, error) {
 // CompareStreams reads each input twice from the beginning. Supply display names
 // separately so reports can identify files without needing filesystem access.
 func CompareStreams(left, right io.ReadSeeker, before, after string, options Options) (*Report, error) {
+	return CompareStreamsContext(context.Background(), left, right, before, after, options, nil)
+}
+
+type contextReader struct {
+	io.ReadSeeker
+	ctx context.Context
+}
+
+func (r contextReader) Read(buf []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.ReadSeeker.Read(buf)
+}
+
+// CompareStreamsContext adds optional streaming of marker runs to CompareStreams.
+// Cancellation is checked between reads in both passes and before each event.
+// It cannot interrupt a blocked reader or sink. Events are tentative until the
+// comparison returns a nil error, including the digest and conditions checks.
+func CompareStreamsContext(ctx context.Context, left, right io.ReadSeeker, before, after string, options Options, sink OperationSink) (*Report, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if ctx.Done() != nil {
+		left = contextReader{left, ctx}
+		right = contextReader{right, ctx}
+	}
 	for _, v := range []*float64{options.BudgetUA, options.BudgetUC, options.ThresholdUA} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 			return nil, fmt.Errorf("options must be finite")
@@ -57,11 +93,26 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	if err := options.validateMarkerChecks(); err != nil {
 		return nil, err
 	}
-	a, err := analyze(left, before, options)
+	if sink != nil && options.Marker == "" {
+		return nil, fmt.Errorf("operation sink requires a marker")
+	}
+	stream := func(side string) OperationSink {
+		if sink == nil {
+			return nil
+		}
+		return func(event OperationEvent) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			event.Side = side
+			return sink(event)
+		}
+	}
+	a, err := analyze(left, before, options, stream("before"))
 	if err != nil {
 		return nil, fmt.Errorf("before: %w", err)
 	}
-	b, err := analyze(right, after, options)
+	b, err := analyze(right, after, options, stream("after"))
 	if err != nil {
 		return nil, fmt.Errorf("after: %w", err)
 	}
@@ -145,6 +196,9 @@ func CompareStreams(left, right io.ReadSeeker, before, after string, options Opt
 	}
 	if len(r.WarningDetails) > 0 {
 		r.Status = "review"
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return r, nil
 }

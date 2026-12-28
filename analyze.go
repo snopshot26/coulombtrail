@@ -156,7 +156,7 @@ func (a *analysis) remember(row [2]float64) {
 
 // integrate uses a left hold on [previous timestamp, current timestamp).
 // An endpoint observation closes the previous interval but has no weight itself.
-func (a *analysis) integrate(f io.ReadSeeker, opts Options) error {
+func (a *analysis) integrate(f io.ReadSeeker, opts Options, sink OperationSink) error {
 	bins := min(overviewSize, a.Samples-1)
 	a.Samples = 0
 	a.Overview = make([][4]float64, bins)
@@ -167,6 +167,7 @@ func (a *analysis) integrate(f io.ReadSeeker, opts Options) error {
 	var charge compensatedSum
 	var onTime float64
 	operations := newMarkerAccumulator(opts)
+	operations.sink = sink
 	var highBoundaries int
 	var jitter float64
 	input, err := scan(f, opts, func(t, u, interval float64, high bool, raw timestamp) error {
@@ -215,7 +216,9 @@ func (a *analysis) integrate(f io.ReadSeeker, opts Options) error {
 			}
 		}
 		if opts.Marker != "" {
-			operations.observe(t, interval, prev[1], high, raw)
+			if err := operations.observe(t, interval, prev[1], high, raw); err != nil {
+				return err
+			}
 		}
 		prev = [2]float64{t, u}
 		a.remember(prev)
@@ -235,7 +238,12 @@ func (a *analysis) integrate(f io.ReadSeeker, opts Options) error {
 		return err
 	}
 	if opts.Marker != "" {
-		a.marker = operations.finish()
+		if operations.high {
+			if err := operations.closeRun(prev[0], timestamp{}, true); err != nil {
+				return err
+			}
+		}
+		a.marker = operations.stats()
 		a.checkMarker(operations, opts)
 	}
 	const maxDuty = .35
@@ -277,7 +285,7 @@ func (a *analysis) integrate(f io.ReadSeeker, opts Options) error {
 	return nil
 }
 
-func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
+func analyze(f io.ReadSeeker, path string, opts Options, sink OperationSink) (*analysis, error) {
 	a := new(analysis)
 	a.groupByAmplitude = opts.GroupByAmplitude
 	a.Name = filepath.Base(path)
@@ -312,7 +320,7 @@ func analyze(f io.ReadSeeker, path string, opts Options) (*analysis, error) {
 		a.ThresholdUA = *threshold
 	}
 	a.input = input
-	if err := a.integrate(f, opts); err != nil {
+	if err := a.integrate(f, opts, sink); err != nil {
 		return nil, err
 	}
 	return a, nil

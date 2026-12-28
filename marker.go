@@ -52,6 +52,24 @@ type Operation struct {
 	ChargeUC float64 `json:"charge_uc"`
 }
 
+// OperationEvent is one measured high run. Index starts at 1 on each side,
+// including clipped runs. DurationS sums sample intervals. Complete means
+// both edges were observed, even if the falling edge was the last sample.
+type OperationEvent struct {
+	Operation
+	Side         string  `json:"side"`
+	Index        int     `json:"index"`
+	DurationS    float64 `json:"duration_s"`
+	Complete     bool    `json:"complete"`
+	ClippedStart bool    `json:"clipped_start"`
+	ClippedEnd   bool    `json:"clipped_end"`
+}
+
+// OperationSink receives tentative events synchronously in capture order,
+// side "before" then "after". An error aborts comparison. Discard all events
+// if comparison fails. A nil sink disables the stream.
+type OperationSink func(OperationEvent) error
+
 // MarkerStats partitions the entire recording by digital level. Only runs
 // with both observed edges enter the means and the maximum. Exact ties keep the first run.
 type MarkerStats struct {
@@ -84,6 +102,7 @@ func (s *compensatedSum) add(value float64) {
 
 // Keep a single open run, regardless of the number of operations.
 type markerAccumulator struct {
+	sink                         OperationSink
 	high                         bool
 	start                        float64
 	runCharge, runTime           compensatedSum
@@ -151,7 +170,7 @@ func (m *markerAccumulator) checkDuration(end timestamp) {
 	}
 }
 
-func (m *markerAccumulator) observe(t, dt, current float64, high bool, raw timestamp) {
+func (m *markerAccumulator) observe(t, dt, current float64, high bool, raw timestamp) error {
 	// The previous current and bit apply until this edge. The first
 	// observation is at elapsed time zero and has no preceding interval.
 	if m.high {
@@ -164,8 +183,9 @@ func (m *markerAccumulator) observe(t, dt, current float64, high bool, raw times
 		m.restCharge.add(dt * current)
 	}
 	if high == m.high {
-		return
+		return nil
 	}
+	m.high = high
 	if high {
 		m.start = t
 		if m.minUS != nil || m.maxUS != nil {
@@ -174,7 +194,14 @@ func (m *markerAccumulator) observe(t, dt, current float64, high bool, raw times
 		}
 		m.runCharge = compensatedSum{}
 		m.runTime = compensatedSum{}
-	} else if m.start == 0 {
+		return nil
+	}
+	return m.closeRun(t, raw, false)
+}
+
+func (m *markerAccumulator) closeRun(t float64, raw timestamp, clippedEnd bool) error {
+	complete := m.start != 0 && !clippedEnd
+	if !complete {
 		m.incomplete++
 	} else {
 		if m.complete == 0 || m.runCharge.sum > m.maximum.ChargeUC {
@@ -187,7 +214,17 @@ func (m *markerAccumulator) observe(t, dt, current float64, high bool, raw times
 		m.completeCharge.add(m.runCharge.sum)
 		m.completeTime.add(m.runTime.sum)
 	}
-	m.high = high
+	if m.sink != nil {
+		return m.sink(OperationEvent{
+			Operation:    Operation{StartS: m.start, EndS: t, ChargeUC: m.runCharge.sum},
+			Index:        m.complete + m.incomplete,
+			DurationS:    m.runTime.sum,
+			Complete:     complete,
+			ClippedStart: m.start == 0,
+			ClippedEnd:   clippedEnd,
+		})
+	}
+	return nil
 }
 
 func ratio(sum, weight float64) *float64 {
@@ -198,13 +235,12 @@ func ratio(sum, weight float64) *float64 {
 	return &value
 }
 
-func (m markerAccumulator) finish() MarkerStats {
-	if m.high {
-		m.incomplete++
-	}
+func (m *markerAccumulator) stats() MarkerStats {
 	var maximum *Operation
 	if m.complete > 0 {
-		maximum = &m.maximum
+		// Keep only the maximum in the report, never the sink or its captures.
+		op := m.maximum
+		maximum = &op
 	}
 	return MarkerStats{
 		MaxOperation:    maximum,

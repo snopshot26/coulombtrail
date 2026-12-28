@@ -130,11 +130,21 @@ func TestManyZeroChargeOperations(t *testing.T) {
 	// count exceeds any of the reservoirs used by pulse classification.
 	const count = 70000
 	var m markerAccumulator
-	for i := 0; i <= count*2; i++ {
-		m.observe(float64(i), float64(min(i, 1)), 0, i%2 != 0, timestamp{})
+	seen := 0
+	m.sink = func(event OperationEvent) error {
+		seen++
+		if !event.Complete || event.Index != seen || event.DurationS != 1 || event.ChargeUC != 0 {
+			t.Fatal(event)
+		}
+		return nil
 	}
-	stats := m.finish()
-	if stats.CompleteCount != count || stats.IncompleteCount != 0 || stats.MeanChargeUC == nil {
+	for i := 0; i <= count*2; i++ {
+		if err := m.observe(float64(i), float64(min(i, 1)), 0, i%2 != 0, timestamp{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats := m.stats()
+	if seen != count || stats.CompleteCount != count || stats.IncompleteCount != 0 || stats.MeanChargeUC == nil {
 		t.Fatalf("lost operations: %+v", stats)
 	}
 	near(t, *stats.MeanChargeUC, 0)
