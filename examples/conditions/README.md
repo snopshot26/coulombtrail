@@ -2,7 +2,7 @@
 
 Keep [one local JSON file](demo.json) beside the two original CSVs. The example binds the exact bytes from `coulombtrail demo -out captures`. Its board name, supply, build IDs and nominal duty are synthetic declarations. Change them for a real experiment. Do not share private board names or experiment notes.
 
-Try this from the repository checkout with a [built CLI](../../USAGE.md).
+Try this with a [built CLI](../../USAGE.md) from the checkout or extracted CLI ZIP.
 
 ```sh
 ./coulombtrail demo -out captures

@@ -4,9 +4,10 @@
 
 Each row in the input gives a case, decimal timestamps in milliseconds, currents in microamps, marker levels at those timestamps and the expected outcome. A dash represents a missing marker. `NA` represents a missing current. The last current is deliberately extreme in some cases. It contributes no charge.
 
-To check the table, run `python3 benchmarks/operations/reference.py` from the repository root with Python 3.11 or newer. To check the Go summaries too, build the CLI and run
+To check the table, run `python3 benchmarks/operations/reference.py` from the checkout or extracted CLI folder with Python 3.11 or newer. To check the Go summaries too, run
 
 ```sh
+# Source checkout only. Skip the build for an extracted CLI.
 go build -o coulombtrail ./cmd/coulombtrail
 python3 benchmarks/operations/reference.py --cli ./coulombtrail
 ```

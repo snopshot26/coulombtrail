@@ -113,10 +113,9 @@ def build(dest, tmp):
         )
     paired["paired-demo/pairs.csv"] = ("\n".join(pairs) + "\n").encode("ascii")
     archive(dest / "paired-demo.zip", paired)
-    tools = {
-        p: Path(p)
-        for p in ("tools/jls_compare.py", "tools/test_jls_compare.py", "USAGE.md")
-    }
+    tools = {p.as_posix(): p for p in build_cli.GUIDES}
+    for name in ("tools/jls_compare.py", "tools/test_jls_compare.py"):
+        tools[name] = Path(name)
     for name, extra in (("before.jls", 0), ("after.jls", 500)):
         tools[name] = verified_fixture(tmp / name, extra)
     archive(dest / "joulescope-tools.zip", tools)

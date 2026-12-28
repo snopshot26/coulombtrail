@@ -14,6 +14,7 @@ I compared two public recordings from the [OpenThread Sleepy End Device dataset]
 Download the [40-byte CSV](https://raw.githubusercontent.com/xaver-zak/openthread-sleepy-device-power-consumption/a3daa2934e9096a821c4158ce92ae907c8236561/power_profiler_kit_II/nrf5340dk/sed/nrf5340dk-sed-power_sweep_40B_UDP_send.csv) and the [120-byte CSV](https://raw.githubusercontent.com/xaver-zak/openthread-sleepy-device-power-consumption/a3daa2934e9096a821c4158ce92ae907c8236561/power_profiler_kit_II/nrf5340dk/sed/nrf5340dk-sed-power_sweep_120B_UDP_send.csv) as `40.csv` and `120.csv`. The two files total about 125 MB. Keep the original bytes and line endings. From a checkout with Go and Python 3.11+ run
 
 ```sh
+# Skip this build step when running from the extracted CLI ZIP.
 go build -o coulombtrail ./cmd/coulombtrail
 python3 tools/check_ppk2.py ./coulombtrail 40.csv 120.csv
 ```

@@ -8,6 +8,30 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZipInfo
 
 
+# Keep the offline guides, their relative links and the small reference
+# checks together. Raw instrument captures stay with their upstream hosts.
+GUIDES = tuple(map(Path, (
+    "USAGE.md",
+    "FIELD-CHECK.md",
+    "WARNINGS.md",
+    "examples/conditions/README.md",
+    "examples/conditions/demo.json",
+    "tools/check_ppk2.py",
+    "tools/check_markers.py",
+    "benchmarks/README.md",
+    "benchmarks/audit.csv",
+    "benchmarks/captures.csv",
+    "benchmarks/field.py",
+    "benchmarks/quality.csv",
+    "benchmarks/times.csv",
+    "benchmarks/operations/README.md",
+    "benchmarks/operations/signals.json",
+    "benchmarks/operations/expected.csv",
+    "benchmarks/operations/reference.py",
+    "benchmarks/operations/check_journal.py",
+)))
+
+
 def build(out):
     out.mkdir(parents=True, exist_ok=True)
     license_file = (
@@ -41,15 +65,10 @@ def build(out):
             )
             target = out / f"coulombtrail-{system}-{arch}.zip"
             with ZipFile(target, "w") as pkg:
-                for source in (
-                    binary,
-                    Path("USAGE.md"),
-                    Path("FIELD-CHECK.md"),
-                    license_file,
-                ):
-                    entry = ZipInfo(
-                        "GO-LICENSE.txt" if source == license_file else source.name
-                    )
+                members = [(binary.name, binary), ("GO-LICENSE.txt", license_file)]
+                members.extend((guide.as_posix(), guide) for guide in GUIDES)
+                for name, source in members:
+                    entry = ZipInfo(name)
                     entry.create_system = 3
                     entry.external_attr = (
                         0o100755 if source == binary else 0o100644

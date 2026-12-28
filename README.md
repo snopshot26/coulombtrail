@@ -2,7 +2,7 @@
 
 **Did the firmware save charge or skip work?** Compare two current recordings from the same board. Use a GPIO marker to count complete windows, measure charge per operation and track current between operations. Without a marker, explore the current waveform and recurring pulses.
 
-[**Compare two CSVs in your browser**](https://snopshot26.github.io/coulombtrail/) · [Sample recordings](https://snopshot26.github.io/coulombtrail/sample.zip) · [Joulescope JLS](USAGE.md#compare-joulescope-files) · [CLI and CSV guide](USAGE.md)
+[**Compare two CSVs in your browser**](https://snopshot26.github.io/coulombtrail/) · [Sample recordings](https://snopshot26.github.io/coulombtrail/sample.zip) · [Joulescope JLS](USAGE.md#compare-joulescope-files) · [CLI and CSV guide](USAGE.md) · [Changes and upgrade guide](CHANGELOG.md)
 
 ## Explain a 2 µA increase without a board
 
@@ -122,7 +122,7 @@ With the [optional Python adapter](tools/jls_compare.py), compare two completed 
 
 ## Use the CLI in a build
 
-Build as above or run `go install github.com/snopshot26/coulombtrail/cmd/coulombtrail@main`. Add `-html comparison.html` before the filenames for a standalone report. Keep reports private because they can include filenames and signal samples. [Exit codes and budgets](USAGE.md#compare-captures) · [Go API](compare.go)
+Build as above for this checkout. Once the [latest release](https://github.com/snopshot26/coulombtrail/releases/latest) shows v0.8.0, download its CLI or run `go install github.com/snopshot26/coulombtrail/cmd/coulombtrail@v0.8.0`. Add `-html comparison.html` before the filenames for a standalone report. Keep reports private because they can include filenames and signal samples. [Exit codes and budgets](USAGE.md#compare-captures) · [Go API](compare.go)
 
 ## How much can the trace tell you?
 

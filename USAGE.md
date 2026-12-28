@@ -1,8 +1,9 @@
 # Running CoulombTrail
 
-Use Go 1.22 or newer. Analysis runs locally with the standard library. Build the binary to preserve gate exit codes in CI.
+If you extracted a CLI ZIP, open a terminal in that folder. The compiled program runs locally without Go. On Linux and macOS, run `chmod +x ./coulombtrail` if your extractor dropped the execute bit. In PowerShell use `.\coulombtrail.exe`. From a source checkout, build the binary with Go 1.22 or newer to preserve gate exit codes in CI.
 
 ```sh
+# Source checkout only. Skip this line for the compiled CLI.
 go build -o coulombtrail ./cmd/coulombtrail
 ./coulombtrail demo -out demo
 ./coulombtrail compare -html report.html -json report.json demo/before.csv demo/after.csv
@@ -36,7 +37,7 @@ Use `-json -` for JSON alone on stdout. Requested reports are written even on ex
 
 ### Verify the experiment before applying a budget
 
-From the repository checkout, use the synthetic pair created above with its [local conditions file](examples/conditions/demo.json).
+Use the synthetic pair created above with its [local conditions file](examples/conditions/demo.json). The CLI ZIP includes that file and the [warning guide](WARNINGS.md).
 
 ```sh
 ./coulombtrail compare -conditions examples/conditions/demo.json -marker D0 -budget-ua 3 -json checked.json demo/before.csv demo/after.csv
@@ -86,7 +87,7 @@ The sampling period must be positive and finite. Every adjacent timestamp differ
 
 ## Compare Joulescope files
 
-Use two **completed JLS v2 files**. This optional Python 3.11+ adapter invokes the native CLI. Run from the repository root with a built CLI or unpack [joulescope-tools.zip](https://github.com/snopshot26/coulombtrail/releases/latest/download/joulescope-tools.zip) beside the CLI. The archive contains two synthetic JLS examples built with the official writer.
+Use two **completed JLS v2 files**. This optional Python 3.11+ adapter invokes the native CLI. Run from the repository root with a built CLI or unpack [joulescope-tools.zip](https://github.com/snopshot26/coulombtrail/releases) into a fresh folder and copy the executable from the matching release into it. The archive contains two synthetic JLS examples built with the official writer.
 
 ```sh
 python3 -m pip install pyjls==0.19.4
@@ -288,5 +289,5 @@ Use `CompareContext(ctx, beforePath, afterPath, opts, sink)` or `CompareStreamsC
 From the checkout, run `sh web/build.sh` to prepare the Go license notice, then
 `python3 tools/build_cli.py dist`. The script invokes the local Go toolchain with
 CGO disabled for Linux and macOS (amd64 and arm64) and Windows (amd64).
-Each ZIP contains the executable, CLI guide, measurement notes and Go notices.
+Each CLI ZIP contains the executable, guides, example conditions, reference checks and Go notices.
 Cross-compilation alone cannot confirm execution on each platform.
