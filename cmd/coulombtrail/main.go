@@ -26,6 +26,7 @@ const usage = `Usage:
   coulombtrail compare [-conditions file] [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N] [-operations file.csv]] [-json path|-] [-html path] before.csv after.csv
   coulombtrail batch [-budget-ua N] [-threshold-ua N] [-group-by-amplitude] [-keysight] [-marker D0 [-budget-uc N]] [-bootstrap N] [-json path|-] pairs.csv
 
+Specify each compare or batch flag only once.
 Batch expects a before,after header and at least two distinct pairs.
 Paths are relative to the manifest. Every pair must meet the limits.
 With 10+ independent pairs, -bootstrap adds descriptive 95% intervals
@@ -179,6 +180,26 @@ func save(path string, write func(io.Writer) error) error {
 	return os.Rename(f.Name(), path)
 }
 
+// Check parsed values so that a repeated flag cannot silently replace a
+// limit. Leave argument boundaries and boolean syntax to the flag package.
+type singleFlag struct {
+	flag.Value
+	seen bool
+}
+
+func (v *singleFlag) Set(s string) error {
+	if v.seen {
+		return errors.New("specify this flag only once")
+	}
+	v.seen = true
+	return v.Value.Set(s)
+}
+
+func (v *singleFlag) IsBoolFlag() bool {
+	b, ok := v.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
+}
+
 func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	budget := flags.Float64("budget-ua", 0, "maximum mean current increase")
 	operationBudget := flags.Float64("budget-uc", 0, "maximum mean charge increase per operation")
@@ -218,14 +239,14 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	nargs := 1
 	if flags.Name() == "compare" {
 		flags.Func("operations", "new operation CSV path", func(path string) error {
-			if path == "" || path == "-" || operations != "" {
+			if path == "" || path == "-" {
 				return errors.New("provide one new file path for -operations")
 			}
 			operations = path
 			return nil
 		})
 		flags.Func("conditions", "local experiment settings for this pair", func(path string) error {
-			if path == "" || conditions != "" {
+			if path == "" {
 				return errors.New("provide one conditions file")
 			}
 			conditions = path
@@ -244,6 +265,9 @@ func compare(flags *flag.FlagSet, args []string, out io.Writer) (int, error) {
 		})
 	}
 	js := flags.String("json", "", "JSON report path or -")
+	flags.VisitAll(func(f *flag.Flag) {
+		f.Value = &singleFlag{Value: f.Value}
+	})
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(out, usage)

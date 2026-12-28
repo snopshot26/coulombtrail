@@ -5,6 +5,7 @@ import hashlib
 import math
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -98,37 +99,41 @@ def convert(source, folder, current_id, marker_id, expected=None):
     return dest
 
 
+class Once(argparse.Action):
+    """Reject a second value before it can replace a gate or signal selection."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            raise argparse.ArgumentError(self, "specify this option only once")
+        setattr(namespace, self.dest, True if self.nargs == 0 else values)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("before", type=Path)
     p.add_argument("after", type=Path)
-    p.add_argument(
-        "--cli", default="coulombtrail", help="path to a CoulombTrail executable"
-    )
-    p.add_argument("--current-id", type=int, help="current signal ID in both files")
-    p.add_argument(
-        "--marker-id", type=int, help="aligned U1 signal ID, presented as D0"
-    )
-    p.add_argument("--budget-ua", type=float)
-    p.add_argument(
+    option = partial(p.add_argument, action=Once)
+    option("--cli", help="path to a CoulombTrail executable")
+    option("--current-id", type=int, help="current signal ID in both files")
+    option("--marker-id", type=int, help="aligned U1 signal ID, presented as D0")
+    option("--budget-ua", type=float)
+    option(
         "--expect-operations",
         type=int,
         help="expected complete marker cycles in each capture",
     )
-    p.add_argument(
+    option(
         "--min-operation-us",
         type=float,
         help="shortest expected marker duration in microseconds",
     )
-    p.add_argument(
+    option(
         "--max-operation-us",
         type=float,
         help="longest expected marker duration in microseconds",
     )
-    p.add_argument("--budget-uc", type=float)
-    p.add_argument(
-        "--json", action="store_true", help="emit only report JSON on stdout"
-    )
+    option("--budget-uc", type=float)
+    option("--json", nargs=0, help="emit only report JSON on stdout")
     args = p.parse_args()
     if args.expect_operations is not None and (
         args.expect_operations < 1 or args.marker_id is None
@@ -136,7 +141,7 @@ def main():
         p.error("--expect-operations needs a positive count and --marker-id")
     if args.budget_uc is not None and args.marker_id is None:
         p.error("--budget-uc requires --marker-id")
-    cmd = [args.cli, "compare"]
+    cmd = [args.cli if args.cli is not None else "coulombtrail", "compare"]
     for flag, value in (("-budget-ua", args.budget_ua), ("-budget-uc", args.budget_uc)):
         if value is not None:
             if not math.isfinite(value):

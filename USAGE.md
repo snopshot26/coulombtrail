@@ -21,7 +21,9 @@ Record the same board, supply voltage, range, sample rate and workload duration.
 ./coulombtrail compare -threshold-ua 25 -budget-ua 0.5 -html comparison.html old.csv new.csv
 ```
 
-Put flags before paths. The optional absolute threshold in µA must exceed both estimated floors. Use `-budget-ua` to limit the increase in whole-recording mean current. Use `-budget-uc` with `-marker` to limit the increase in mean charge per complete operation. Both compare **after minus before**. A zero limit allows no increase and a negative limit requires an improvement. The analyzer allows 1e-9 µA or 1e-9 µC of numerical tolerance in the corresponding comparison.
+Put flags before paths. Specify each flag only once. On a repeated flag, `compare`, `batch` and the JLS adapter exit 2 without writing a report.
+
+The optional absolute threshold in µA must exceed both estimated floors. Use `-budget-ua` to limit the increase in whole-recording mean current. Use `-budget-uc` with `-marker` to limit the increase in mean charge per complete operation. Both compare **after minus before**. A zero limit allows no increase and a negative limit requires an improvement. The analyzer allows 1e-9 µA or 1e-9 µC of numerical tolerance in the corresponding comparison.
 
 | Exit | JSON status | Meaning |
 | --- | --- | --- |

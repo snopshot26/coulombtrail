@@ -42,6 +42,24 @@ class TestJls(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
 
+    def test_duplicate_options_before_conversion(self):
+        for options in (
+            ["--marker-id", "2", "--budget-uc", "0.5", "--budget-uc=2"],
+            ["--budget-ua=-1", "--budget-ua", "0"],
+            ["--marker-id=2", "--expect-operations=1", "--expect-operations", "2"],
+            ["--cli", "first", "--cli=second"],
+            ["--json", "--json"],
+        ):
+            with self.subTest(options=options):
+                run = subprocess.run(
+                    [sys.executable, jls_compare.__file__, *options, "a.jls", "b.jls"],
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("only once", run.stderr)
+                self.assertEqual(run.stdout, "")
+
     def test_real_reader_and_cli(self):
         for sub, extra in [("a", 0), ("b", 500)]:
             (self.root / sub).mkdir()
