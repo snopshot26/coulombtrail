@@ -1,18 +1,26 @@
 # CoulombTrail
 
-**Did a firmware operation start drawing more current, or is it running more often?** Compare two recordings from the same board. Count operations using a digital channel, measure charge per call and separate recurring pulses from changes in background current.
+**Did the firmware save charge or skip work?** Compare two current recordings from the same board. Use a GPIO marker to count complete windows, measure charge per operation and track current between operations. Without a marker, explore the current waveform and recurring pulses.
 
 [**Compare two CSVs in your browser**](https://snopshot26.github.io/coulombtrail/) · [Sample recordings](https://snopshot26.github.io/coulombtrail/sample.zip) · [Joulescope JLS](USAGE.md#compare-joulescope-files) · [CLI and CSV guide](USAGE.md)
 
-[![Ten seconds recorded before and after a firmware change. Large spikes stay the same while new smaller pulses add 2 microamps.](assets/current.gif)](https://snopshot26.github.io/coulombtrail/)
+## Explain a 2 µA increase without a board
 
-## Can you trust a multi-million-row comparison?
+Run this synthetic example from a fresh checkout with Go 1.22+. The last command intentionally exits **1**.
 
-[**Seven real recordings**](benchmarks/) · [Independent numerical checks](benchmarks/audit.csv) · [All paired timings](benchmarks/times.csv)
+```sh
+go build -o coulombtrail ./cmd/coulombtrail
+./coulombtrail demo -out demo
+./coulombtrail compare -marker D0 -expect-operations 20 -budget-uc 0.5 -json demo/change.json demo/before.csv demo/after.csv
+```
 
-A Python reference checked sample counts, durations and mean currents across **23,275,976 samples**. On the same 7.96 million Nordic samples, median CLI time fell from **12.72 s to 5.62 s** over six pairs against v0.7.0. The JSON matched byte for byte. The verdict stayed **review** because the recording conditions differ.
+Both recordings contain **20 complete operations in 10 seconds**. Mean charge rises from 0.003 to 1.003 µC per operation. The extra 1 µC exceeds the 0.5 µC allowance. At two operations per second, that explains the full rise from 11 to 13 µA.
 
-The browser and current source also accept [Keysight 14585A Channel 2 exports](USAGE.md#compare-keysight-14585a-waveforms) after you confirm seconds and amperes. Use the current checkout for this format.
+Rerun `compare` with `-expect-operations 21` and omit `-json demo/change.json`. The same files now give **review (3)**. Check the workload log and marker edges before judging the firmware. A smaller count can make the average look better.
+
+[Verify the arithmetic with Python and try a real Nordic CSV](benchmarks/FIRST-CHECK.md) · [Check all four exit codes in CI](examples/firmware-ci/)
+
+[![Two synthetic ten-second traces. Large spikes stay the same while new smaller pulses add 2 microamps.](assets/current.gif)](https://snopshot26.github.io/coulombtrail/)
 
 ## The tallest spikes are a distraction
 
@@ -37,14 +45,7 @@ CoulombTrail matches as many compatible families as possible, then minimizes the
 
 A clipped marker can make the mean charge look better. In **Compare CSVs**, enter `D0`, expand **Check marker timing** and try the sample pair with 20 operations between 900 and 1,100 µs. Set the minimum to 1,100 µs to reproduce a timing mismatch. The report counts out-of-range operations and requests review before trusting the budget.
 
-```sh
-./coulombtrail demo -out captures
-./coulombtrail compare -marker D0 -expect-operations 20 -min-operation-us 900 -max-operation-us 1100 -budget-uc 1.1 captures/before.csv captures/after.csv
-```
-
-Choose bounds from the firmware's expected behavior and the sample interval. A count and duration check cannot detect every gap or a fixed time offset between channels.
-
-The CLI and HTML reports in this checkout [break down the change in mean current](USAGE.md#explain-the-change-in-mean-current). In this demo, both builds run two operations per second. The extra 1 µC each accounts for all +2 µA. If the count falls, check for skipped work before claiming savings. A current budget can still pass. Set `-expect-operations` to require a specific count.
+On the CLI add `-min-operation-us 900 -max-operation-us 1100` before the filenames in the first example. Choose bounds from the expected behavior and sample interval. A count and duration check cannot detect every gap or a fixed time offset between channels. [Read the current breakdown](USAGE.md#explain-the-change-in-mean-current).
 
 ## Measure a firmware operation, even below the pulse threshold
 
@@ -63,9 +64,13 @@ Here the count and duration stayed flat. All 20 µC of additional charge fell in
 
 [Reproduce an independent check](FIELD-CHECK.md) on two public nRF5340DK captures totaling 7,959,072 samples. The mean currents agree with a separate Python calculation. The result is **review** because the recordings are different lengths and several pulse groups are uncertain.
 
+[Seven real recordings](benchmarks/) cover 23,275,976 samples. All four pairs required review. The [streaming benchmark](benchmarks/stream/) separately tests synthetic inputs up to 100 million rows, including journal encoding to a counting writer. It excludes disk writes and browser memory.
+
 ## Bring two recordings
 
 Choose **Compare CSVs**. Use a time column and a current column with units, such as `Timestamp(ms),Current(µA)`. Keep the supply, sample rate and workload consistent. The browser runs the same Go implementation as the CLI, compiled to WebAssembly. Files stay in the tab. A worker reads each file twice in 512 KiB chunks, so a long recording can stay on disk. Use the CLI for a custom detection threshold or automation.
+
+For [Keysight 14585A Channel 2](USAGE.md#compare-keysight-14585a-waveforms), verify seconds and amperes against the instrument settings. Export Nordic captures to CSV first. For a firmware decision, [check the conditions](examples/conditions/) and verify completed work independently.
 
 ## Catch a regression hidden by the average
 
@@ -115,18 +120,9 @@ The average increase is **0.10 µC per operation**. Resampling the pairs gives a
 
 With the [optional Python adapter](tools/jls_compare.py), compare two completed JLS v2 files directly from the command line. If your recording has an aligned digital channel and the firmware runs a known number of operations, check the count as well. [Setup, example files and limitations](USAGE.md#compare-joulescope-files).
 
-## Fail a build when the average rises
+## Use the CLI in a build
 
-With Go 1.22 or newer, run `go install github.com/snopshot26/coulombtrail/cmd/coulombtrail@main` or build from this checkout as shown below. The first comparison creates a standalone HTML report and JSON. The final command deliberately returns **1** because the example exceeds a 1 µA budget.
-
-```sh
-go build -o coulombtrail ./cmd/coulombtrail
-./coulombtrail demo -out demo
-./coulombtrail compare -marker D0 -html comparison.html -json comparison.json demo/before.csv demo/after.csv
-./coulombtrail compare -budget-ua 1 demo/before.csv demo/after.csv
-```
-
-A quality warning returns **3**, so a questionable capture never silently passes the gate. [Use exit codes in CI](USAGE.md#compare-captures) or call [Compare and CompareBytes](compare.go) from Go.
+Build as above or run `go install github.com/snopshot26/coulombtrail/cmd/coulombtrail@main`. Add `-html comparison.html` before the filenames for a standalone report. Keep reports private because they can include filenames and signal samples. [Exit codes and budgets](USAGE.md#compare-captures) · [Go API](compare.go)
 
 ## How much can the trace tell you?
 
