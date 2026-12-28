@@ -223,7 +223,7 @@ func (c columns) parse(line []byte) (timestamp, float64, bool, error) {
 func keysightHeader(s *bufio.Scanner) (float64, error) {
 	var period float64
 	for row := 1; row <= 4; row++ {
-		if !s.Scan() {
+		if !s.Scan() || s.Err() != nil {
 			if err := s.Err(); err != nil {
 				return 0, fmt.Errorf("line %d: %w", row, err)
 			}
@@ -283,7 +283,10 @@ func scan(f io.ReadSeeker, opts Options, visit func(float64, float64, float64, b
 		row = 4
 		c = columns{sep: ',', count: 2, time: 0, current: 1, marker: -1, timeScale: 1, currentScale: 1e6}
 	}
-	for s.Scan() {
+	// Scanner can return a final partial token after a read error, including
+	// cancellation. Never parse or publish that token, even if it looks
+	// complete. At ordinary EOF, Err is nil for a last row without a newline.
+	for s.Scan() && s.Err() == nil {
 		row++
 		line := s.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {

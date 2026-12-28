@@ -2,6 +2,7 @@ package coulombtrail
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -139,5 +140,68 @@ func TestOperationPreview(t *testing.T) {
 	}
 	if len(want) != 25 || !slices.Equal(want, r.OperationPreview) || !slices.Equal(want, plain.OperationPreview) {
 		t.Fatalf("got %+v and %+v, want %+v", r.OperationPreview, plain.OperationPreview, want)
+	}
+}
+
+// A read ending mid-record leaves a partial token in bufio.Scanner.
+type splitReader struct {
+	*strings.Reader
+	pass, stop, cut int
+	cancel          context.CancelFunc
+	failure         error
+}
+
+func (r *splitReader) Seek(offset int64, whence int) (int64, error) {
+	r.pass++
+	return r.Reader.Seek(offset, whence)
+}
+
+func (r *splitReader) Read(p []byte) (int, error) {
+	if r.pass != r.stop {
+		return r.Reader.Read(p)
+	}
+	n, _ := r.Reader.Read(p[:r.cut])
+	if r.cancel != nil {
+		r.cancel()
+	}
+	return n, r.failure
+}
+
+func TestInterruptedCSVRecord(t *testing.T) {
+	for _, input := range []struct {
+		raw      string
+		cut      int
+		keysight bool
+	}{
+		{eventCSV, 4, false}, // CSV header.
+		{eventCSV, len("Time(s),D0,Current(uA)\n10,0,1\n11,"), false},
+		// A complete-looking final token still carries the read failure.
+		{eventCSV, len("Time(s),D0,Current(uA)\n10,0,1\n11,1,-2"), false},
+		{"14585A Exported Waveform\n", 5, true},
+	} {
+		for _, pass := range []int{1, 2} {
+			if input.keysight && pass == 2 {
+				continue
+			}
+			for _, failure := range []error{nil, io.ErrUnexpectedEOF} {
+				ctx, cancel := context.WithCancel(context.Background())
+				left := &splitReader{Reader: strings.NewReader(input.raw), stop: pass, cut: input.cut, failure: failure}
+				want := failure
+				if failure == nil {
+					left.cancel = cancel
+					want = context.Canceled
+				}
+				r, err := CompareStreamsContext(ctx, left, strings.NewReader(eventCSV), "a", "b", Options{Keysight: input.keysight}, nil)
+				cancel()
+				if r != nil || !errors.Is(err, want) {
+					t.Errorf("pass %d cut %d: got %v, want %v", pass, input.cut, err, want)
+				}
+			}
+		}
+	}
+	// A malformed last row at ordinary EOF remains a CSV error.
+	bad := eventCSV + "16,0"
+	if r, err := CompareBytes([]byte(bad), []byte(eventCSV), Options{}); r != nil || !errors.Is(err, csv.ErrFieldCount) {
+		t.Fatalf("bad CSV: %v", err)
 	}
 }
